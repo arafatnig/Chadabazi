@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Next.js build output
+web/.next/
+web/out/
+
+# Environment variables & secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+processing-service/.env
+web/.env.local
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
