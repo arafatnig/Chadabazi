@@ -1,0 +1,93 @@
+import { NextResponse } from 'next/server';
+import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
+import {
+  SESSION_COOKIE_NAME,
+  sessionCookieOptions,
+  signSessionToken,
+} from '../../../../lib/server/session';
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json().catch(() => null);
+    const username = typeof body?.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+
+    if (!username || !password) {
+      return NextResponse.json(
+        { ok: false, error: 'Username and password are required.' },
+        { status: 400 }
+      );
+    }
+
+    const { supabaseAuth, supabaseAdmin } = getSupabaseServerClients();
+
+    // 1. Find profile by username
+    const { data: profile, error: profErr } = await supabaseAdmin
+      .from('profiles')
+      .select('user_id, username, pseudonym_id, role, status, strike_count, created_at')
+      .eq('username', username)
+      .maybeSingle();
+
+    if (profErr || !profile) {
+      return NextResponse.json(
+        { ok: false, error: 'Invalid username or password.' },
+        { status: 401 }
+      );
+    }
+
+    if (profile.status === 'blocked') {
+      return NextResponse.json(
+        { ok: false, error: 'This account has been permanently blocked.' },
+        { status: 403 }
+      );
+    }
+
+    // 2. Look up user's email in Supabase Auth (server-only) and verify password
+    const { data: authUserData, error: authUserErr } = await supabaseAdmin.auth.admin.getUserById(
+      profile.user_id
+    );
+
+    const email = authUserData?.user?.email;
+    if (authUserErr || !email) {
+      return NextResponse.json(
+        { ok: false, error: 'Invalid username or password.' },
+        { status: 401 }
+      );
+    }
+
+    const { data: signInData, error: signInErr } = await supabaseAuth.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (signInErr || !signInData.session) {
+      return NextResponse.json(
+        { ok: false, error: 'Invalid username or password.' },
+        { status: 401 }
+      );
+    }
+
+    const token = signSessionToken({
+      userId: profile.user_id,
+      accessToken: signInData.session.access_token,
+    });
+
+    const res = NextResponse.json({
+      ok: true,
+      user: {
+        user_id: profile.user_id,
+        username: profile.username,
+        pseudonym_id: profile.pseudonym_id,
+        role: profile.role,
+        status: profile.status,
+        strike_count: profile.strike_count,
+        created_at: profile.created_at,
+      },
+    });
+    res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
+    return res;
+  } catch (err) {
+    console.error('[LOGIN_ERROR]', err);
+    return NextResponse.json({ ok: false, error: 'Sign in failed.' }, { status: 500 });
+  }
+}
