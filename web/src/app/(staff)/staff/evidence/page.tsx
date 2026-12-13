@@ -498,9 +498,11 @@ export default function EvidenceReviewerPage() {
             className="fixed inset-0 bg-black/30 backdrop-blur-sm"
             onClick={() => setInspectedFile(null)}
           />
-          <div className="relative z-10 w-full max-w-lg rounded-3xl border border-[#E5E5EA] bg-white p-6 shadow-2xl">
+          <div className="relative z-10 w-full max-w-2xl rounded-3xl border border-[#E5E5EA] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#F2F2F7] pb-3">
-              <h3 className="text-sm font-semibold text-[#1D1D1F]">{inspectedFile.file_name}</h3>
+              <h3 className="text-sm font-semibold text-[#1D1D1F]">
+                {inspectedFile.file_name || inspectedFile.storage_path}
+              </h3>
               <button
                 type="button"
                 onClick={() => setInspectedFile(null)}
@@ -510,10 +512,46 @@ export default function EvidenceReviewerPage() {
               </button>
             </div>
             <div className="mt-4 space-y-3 text-xs">
-              <div className="rounded-2xl bg-[#F5F5F7] p-6 text-center text-[#6E6E73]">
-                <FileIcon className="mx-auto mb-2 h-8 w-8 text-[#0071E3]" />
-                <p className="font-medium text-[#1D1D1F]">{inspectedFile.storage_path}</p>
-                <p className="mt-1 text-[11px] text-[#1D8348]">{inspectedFile.verification_note}</p>
+              <div className="overflow-hidden rounded-2xl bg-[#F5F5F7] p-3 text-center text-[#6E6E73]">
+                {inspectedFile.file_type === 'photo' ? (
+                  <img
+                    src={`/api/evidence/${inspectedFile.evidence_id}`}
+                    alt="Sanitized evidence"
+                    className="mx-auto max-h-96 w-full rounded-xl object-contain"
+                  />
+                ) : inspectedFile.file_type === 'video' ? (
+                  <video
+                    src={`/api/evidence/${inspectedFile.evidence_id}`}
+                    controls
+                    playsInline
+                    className="mx-auto max-h-96 w-full rounded-xl bg-black"
+                  />
+                ) : inspectedFile.file_type === 'audio' ? (
+                  <div className="p-4">
+                    <audio
+                      src={`/api/evidence/${inspectedFile.evidence_id}`}
+                      controls
+                      className="w-full"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <iframe
+                      src={`/api/evidence/${inspectedFile.evidence_id}`}
+                      title="Document evidence"
+                      className="h-96 w-full rounded-xl border border-[#E5E5EA] bg-white"
+                    />
+                    <a
+                      href={`/api/evidence/${inspectedFile.evidence_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block text-xs font-medium text-[#0071E3] hover:underline"
+                    >
+                      Open document in new tab
+                    </a>
+                  </div>
+                )}
+                <p className="mt-2.5 text-[11px] text-[#1D8348]">{inspectedFile.verification_note}</p>
               </div>
               <div>
                 <p className="font-medium text-[#6E6E73]">{t.staff.shaHash}</p>
