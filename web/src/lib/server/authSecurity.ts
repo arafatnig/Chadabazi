@@ -3,6 +3,7 @@
 import 'server-only';
 import crypto from 'crypto';
 import dns from 'dns';
+import { getSupabaseServerClients } from './supabaseAdmin';
 
 const DISPOSABLE_DOMAINS = new Set([
   '10minutemail.com',
@@ -191,16 +192,30 @@ export function isDisposableEmail(email: string): boolean {
  * Verifies via DNS MX lookup that the email domain actually has mail servers
  * configured and can receive real emails (blocks fake/typo domains).
  */
+const mxCache = new Map<string, { hasMx: boolean; expiresAt: number }>();
+
 export async function verifyEmailDomainHasMx(email: string): Promise<boolean> {
   const normalized = normalizeEmail(email);
   const domain = normalized.split('@')[1];
   if (!domain) return false;
+
+  const cached = mxCache.get(domain);
+  if (cached && cached.expiresAt > Date.now()) return cached.hasMx;
+
+  let hasMx = false;
   try {
     const records = await dns.promises.resolveMx(domain);
-    return Array.isArray(records) && records.length > 0 && records.some((r) => Boolean(r.exchange));
+    hasMx = Array.isArray(records) && records.length > 0 && records.some((r) => Boolean(r.exchange));
   } catch {
-    return false;
+    hasMx = false;
   }
+  if (mxCache.size > 500) {
+    mxCache.forEach((value, key) => {
+      if (value.expiresAt <= Date.now()) mxCache.delete(key);
+    });
+  }
+  mxCache.set(domain, { hasMx, expiresAt: Date.now() + 60 * 60 * 1000 });
+  return hasMx;
 }
 
 export function hashEmailForRegistry(email: string): string {
@@ -217,56 +232,91 @@ export function generatePseudonymId(): string {
   return `ANON-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}`;
 }
 
-// ─── OTP rate-limiting ────────────────────────────────────────────────────────
-interface AttemptRecord {
-  failures: number;
-  lockedUntil: number | null;
-}
-
-const otpAttemptStore = new Map<string, AttemptRecord>();
+// ─── Shared (database-backed) rate limiting ──────────────────────────────────
+// Migration 009 creates the counter table and RPC functions. Using the DB
+// instead of process memory makes limits survive restarts and work across
+// every serverless instance.
 const MAX_OTP_FAILURES = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 
-export function checkOtpRateLimit(emailHash: string): {
+type RateRow = { allowed?: boolean; locked?: boolean; retry_after_seconds?: number };
+
+function firstRow(data: unknown): RateRow | null {
+  const row = Array.isArray(data) ? data[0] : data;
+  return (row as RateRow | undefined) ?? null;
+}
+
+export async function checkOtpRateLimit(emailHash: string): Promise<{
   allowed: boolean;
   retryAfterSeconds?: number;
-} {
-  const record = otpAttemptStore.get(emailHash);
-  if (!record || !record.lockedUntil) {
-    return { allowed: true };
+}> {
+  const { supabaseAdmin } = getSupabaseServerClients();
+  const { data, error } = await supabaseAdmin.rpc('check_rate_state', {
+    p_key: `otp-fail:${emailHash}`,
+  });
+  const row = firstRow(data);
+  if (error || !row || typeof row.allowed !== 'boolean') {
+    console.error('[OTP_RATE_CHECK_ERROR]', error?.message ?? 'No response from rate-limit RPC');
+    return { allowed: false, retryAfterSeconds: 60 };
   }
-
-  const now = Date.now();
-  if (now < record.lockedUntil) {
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.ceil((record.lockedUntil - now) / 1000),
-    };
-  }
-
-  otpAttemptStore.delete(emailHash);
-  return { allowed: true };
+  return {
+    allowed: row.allowed,
+    retryAfterSeconds: row.retry_after_seconds ?? 0,
+  };
 }
 
-export function recordOtpFailure(emailHash: string): {
+export async function recordOtpFailure(emailHash: string): Promise<{
   locked: boolean;
   remainingAttempts: number;
-} {
-  const current = otpAttemptStore.get(emailHash) ?? { failures: 0, lockedUntil: null };
-  const failures = current.failures + 1;
-
-  if (failures >= MAX_OTP_FAILURES) {
-    otpAttemptStore.set(emailHash, {
-      failures,
-      lockedUntil: Date.now() + LOCK_DURATION_MS,
-    });
+}> {
+  const { supabaseAdmin } = getSupabaseServerClients();
+  const { data, error } = await supabaseAdmin.rpc('record_otp_failure', {
+    p_key: `otp-fail:${emailHash}`,
+    p_max: MAX_OTP_FAILURES,
+    p_lock_ms: LOCK_DURATION_MS,
+  });
+  const row = firstRow(data);
+  if (error || !row || typeof row.locked !== 'boolean') {
+    console.error('[OTP_FAILURE_RECORD_ERROR]', error?.message ?? 'No response from rate-limit RPC');
     return { locked: true, remainingAttempts: 0 };
   }
-
-  otpAttemptStore.set(emailHash, { failures, lockedUntil: null });
-  return { locked: false, remainingAttempts: MAX_OTP_FAILURES - failures };
+  return {
+    locked: row.locked,
+    remainingAttempts: row.locked ? 0 : Math.max(0, MAX_OTP_FAILURES - 1),
+  };
 }
 
-export function clearOtpFailures(emailHash: string): void {
-  otpAttemptStore.delete(emailHash);
+export async function clearOtpFailures(emailHash: string): Promise<void> {
+  const { supabaseAdmin } = getSupabaseServerClients();
+  await supabaseAdmin.rpc('clear_rate_limit', { p_key: `otp-fail:${emailHash}` });
+}
+
+export function clientIpHash(req: Request): string {
+  const raw =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip') ||
+    'unknown';
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+export async function checkSimpleRateLimit(
+  key: string,
+  maxAttempts: number,
+  windowMs: number
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+  const { supabaseAdmin } = getSupabaseServerClients();
+  const { data, error } = await supabaseAdmin.rpc('consume_rate_limit', {
+    p_key: key,
+    p_max: maxAttempts,
+    p_window_ms: windowMs,
+  });
+  const row = firstRow(data);
+  if (error || !row || typeof row.allowed !== 'boolean') {
+    console.error('[RATE_LIMIT_RPC_ERROR]', error?.message ?? 'No response from rate-limit RPC');
+    return { allowed: false, retryAfterSeconds: 60 };
+  }
+  return {
+    allowed: row.allowed,
+    retryAfterSeconds: row.retry_after_seconds ?? 0,
+  };
 }

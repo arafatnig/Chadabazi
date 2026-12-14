@@ -322,7 +322,7 @@ export default function SignInView() {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder={t.auth.passwordPlaceholder}
@@ -338,7 +338,7 @@ export default function SignInView() {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder={t.auth.passwordPlaceholder}

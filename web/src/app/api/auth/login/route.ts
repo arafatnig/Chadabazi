@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { checkSimpleRateLimit, clientIpHash } from '../../../../lib/server/authSecurity';
 import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
 import {
   SESSION_COOKIE_NAME,
@@ -19,12 +20,25 @@ export async function POST(req: Request) {
       );
     }
 
+    // Bound online password guessing (per client IP + username).
+    const rate = await checkSimpleRateLimit(
+      `login:${clientIpHash(req)}:${username}`,
+      10,
+      15 * 60 * 1000
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Too many sign-in attempts. Please try again later.' },
+        { status: 429 }
+      );
+    }
+
     const { supabaseAuth, supabaseAdmin } = getSupabaseServerClients();
 
     // 1. Find profile by username
     const { data: profile, error: profErr } = await supabaseAdmin
       .from('profiles')
-      .select('user_id, username, pseudonym_id, role, status, strike_count, created_at')
+      .select('user_id, username, pseudonym_id, role, status, strike_count, created_at, session_version')
       .eq('username', username)
       .maybeSingle();
 
@@ -36,9 +50,10 @@ export async function POST(req: Request) {
     }
 
     if (profile.status === 'blocked') {
+      // Same response as a bad password: do not confirm that the account exists.
       return NextResponse.json(
-        { ok: false, error: 'This account has been permanently blocked.' },
-        { status: 403 }
+        { ok: false, error: 'Invalid username or password.' },
+        { status: 401 }
       );
     }
 
@@ -70,6 +85,7 @@ export async function POST(req: Request) {
     const token = signSessionToken({
       userId: profile.user_id,
       accessToken: signInData.session.access_token,
+      version: profile.session_version,
     });
 
     const res = NextResponse.json({

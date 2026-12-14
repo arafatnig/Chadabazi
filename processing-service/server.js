@@ -14,6 +14,26 @@ const { createClient } = require('@supabase/supabase-js');
 const app = express();
 const PORT = process.env.PORT || 4001;
 
+const ascii = (buffer, start, end) => buffer.toString('ascii', start, end);
+function hasMatchingSignature(buffer, declaredMime) {
+  const mime = String(declaredMime || '').split(';')[0].trim().toLowerCase();
+  const checks = {
+    'image/jpeg': () => buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff,
+    'image/png': () => buffer[0] === 0x89 && ascii(buffer, 1, 4) === 'PNG',
+    'image/gif': () => ascii(buffer, 0, 3) === 'GIF',
+    'image/webp': () => ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 12) === 'WEBP',
+    'audio/mpeg': () => ascii(buffer, 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0),
+    'audio/mp3': () => ascii(buffer, 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0),
+    'audio/wav': () => ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 12) === 'WAVE',
+    'audio/x-wav': () => ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 12) === 'WAVE',
+    'audio/ogg': () => ascii(buffer, 0, 4) === 'OggS',
+    'video/mp4': () => ascii(buffer, 4, 8) === 'ftyp',
+    'video/webm': () => buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3,
+    'application/pdf': () => ascii(buffer, 0, 5) === '%PDF-',
+  };
+  return typeof checks[mime] === 'function' && checks[mime]();
+}
+
 if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
   console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in processing-service/.env');
   process.exit(1);
@@ -25,9 +45,20 @@ const supabase = createClient(
 );
 
 app.use(helmet());
+const allowedOrigins = (process.env.ALLOWED_ORIGIN || 'http://localhost:3000')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+if (process.env.NODE_ENV === 'production' && !process.env.ALLOWED_ORIGIN) {
+  console.error('ALLOWED_ORIGIN must be set in production.');
+  process.exit(1);
+}
 app.use(
   cors({
-    origin: process.env.ALLOWED_ORIGIN || 'http://localhost:3000',
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error('Origin not allowed.'));
+    },
     methods: ['GET', 'POST'],
   })
 );
@@ -40,9 +71,14 @@ async function attachAuthUser(req, res, next) {
     return next(); // Let the route handler return 401
   }
   const token = authHeader.slice(7);
-  const { data: userData } = await supabase.auth.getUser(token);
-  if (userData?.user) {
-    req.authenticatedUserId = userData.user.id;
+  try {
+    const { data: userData } = await supabase.auth.getUser(token);
+    if (userData?.user) {
+      req.authenticatedUserId = userData.user.id;
+    }
+  } catch (err) {
+    console.error('[AUTH_MIDDLEWARE_ERROR]', err.message);
+    return next(err);
   }
   next();
 }
@@ -79,7 +115,7 @@ const upload = multer({
   limits: { fileSize: MAX_FILE_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!MIME_TO_TYPE[file.mimetype]) {
-      return cb(new Error(`Unsupported file type: ${file.mimetype}`));
+      return cb(new Error('Unsupported file type.'));
     }
     cb(null, true);
   },
@@ -107,7 +143,12 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     if (!userId) {
       // Token was present but invalid — verify properly to get the error
       const { error: authError } = await supabase.auth.getUser(token);
-      return res.status(401).json({ error: authError?.message || 'Invalid or expired session.' });
+      if (authError) console.error('[PROCESSING_AUTH_ERROR]', authError.message);
+      return res.status(401).json({ error: 'Invalid or expired session.' });
+    }
+
+    if (!hasMatchingSignature(req.file.buffer, req.file.mimetype)) {
+      return res.status(400).json({ error: 'File does not match its declared type.' });
     }
 
     const { data: report, error: reportError } = await supabase
@@ -148,7 +189,8 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
       });
 
     if (uploadError) {
-      throw new Error(`Storage upload failed: ${uploadError.message}`);
+      console.error('[PROCESSING_UPLOAD_ERROR]', uploadError.message);
+      throw new Error('Evidence storage failed.');
     }
 
     const { data: evidenceRow, error: insertError } = await supabase
@@ -164,7 +206,8 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
       .single();
 
     if (insertError) {
-      throw new Error(`Database insert failed: ${insertError.message}`);
+      console.error('[PROCESSING_DB_ERROR]', insertError.message);
+      throw new Error('Evidence record could not be saved.');
     }
 
     return res.status(201).json({
@@ -173,14 +216,17 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     });
   } catch (err) {
     console.error('[PROCESSING_ERROR]', err.message);
-    return res.status(500).json({ error: err.message || 'Evidence processing failed.' });
+    return res.status(500).json({ error: 'Evidence processing failed. Please try again.' });
   }
 });
 
 // Convert Multer / Express errors into clean JSON responses
 app.use((err, _req, res, _next) => {
   const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-  res.status(status).json({ error: err.message || 'Upload validation failed.' });
+  console.error('[UPLOAD_VALIDATION_ERROR]', err.message);
+  res.status(status).json({
+    error: status === 413 ? 'File exceeds the 25 MB limit.' : 'Upload validation failed.',
+  });
 });
 
 app.listen(PORT, () => {

@@ -536,18 +536,12 @@ export default function EvidenceReviewerPage() {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <iframe
-                      src={`/api/evidence/${inspectedFile.evidence_id}`}
-                      title="Document evidence"
-                      className="h-96 w-full rounded-xl border border-[#E5E5EA] bg-white"
-                    />
+                    <p className="text-xs text-[#6E6E73]">{t.staff.documentDownloadNotice}</p>
                     <a
                       href={`/api/evidence/${inspectedFile.evidence_id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
                       className="inline-block text-xs font-medium text-[#0071E3] hover:underline"
                     >
-                      Open document in new tab
+                      {t.staff.inspectFile}
                     </a>
                   </div>
                 )}
