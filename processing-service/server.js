@@ -1,5 +1,7 @@
 // processing-service/server.js
-// Node.js Evidence Processing Service: metadata stripping, compression, SHA-256 hashing
+// Node.js Evidence Processing Service: metadata stripping, compression, SHA-256 hashing.
+// Only image formats are accepted. Audio/video/PDF containers are rejected rather
+// than stored with their embedded metadata intact.
 
 require('dotenv').config();
 const crypto = require('crypto');
@@ -102,6 +104,7 @@ const MIME_TO_TYPE = {
   'image/jpeg': { fileType: 'photo', ext: 'jpg' },
   'image/png': { fileType: 'photo', ext: 'jpg' },
   'image/webp': { fileType: 'photo', ext: 'jpg' },
+  'image/gif': { fileType: 'photo', ext: 'jpg' },
   'audio/mpeg': { fileType: 'audio', ext: 'mp3' },
   'audio/wav': { fileType: 'audio', ext: 'wav' },
   'audio/ogg': { fileType: 'audio', ext: 'ogg' },
@@ -109,6 +112,15 @@ const MIME_TO_TYPE = {
   'video/webm': { fileType: 'video', ext: 'webm' },
   'application/pdf': { fileType: 'document', ext: 'pdf' },
 };
+
+// These are the only formats we can sanitize safely with the installed
+// tooling (sharp). Everything else is rejected before any bytes are stored.
+const SANITIZABLE_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -162,24 +174,35 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     }
 
     const mapping = MIME_TO_TYPE[req.file.mimetype];
-    let sanitizedBuffer = req.file.buffer;
-    let outputContentType = req.file.mimetype;
-    let verificationNote = 'File stored unmodified; SHA-256 fingerprint recorded.';
 
-    if (mapping.fileType === 'photo') {
-      sanitizedBuffer = await sharp(req.file.buffer)
-        .rotate()
-        .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 82, mozjpeg: true })
-        .toBuffer();
-
-      outputContentType = 'image/jpeg';
-      verificationNote = 'EXIF/GPS/device metadata stripped and image compressed via sharp.';
+    // Fail closed. Audio, video and PDF files carry metadata in container
+    // structures that cannot be reliably stripped without a remux/parser
+    // (ffmpeg/qpdf), neither of which is available in this deployment.
+    // Reject them instead of storing metadata-bearing original bytes.
+    if (!SANITIZABLE_IMAGE_TYPES.has(req.file.mimetype)) {
+      return res.status(415).json({
+        error:
+          'Only JPEG, PNG, WebP, and GIF images can be safely sanitized. ' +
+          'Audio, video, and PDF files are rejected.',
+      });
     }
 
+    // sharp re-encodes the pixels, dropping every ancillary chunk (EXIF, GPS,
+    // device info, comments, XMP). rotate() applies orientation before the
+    // orientation tag itself is discarded.
+    const sanitizedBuffer = await sharp(req.file.buffer)
+      .rotate()
+      .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 82, mozjpeg: true })
+      .toBuffer();
+
+    const outputContentType = 'image/jpeg';
+    const verificationNote = 'EXIF/GPS/device metadata stripped and image re-encoded via sharp.';
+
+    // The hash is generated from the sanitized bytes, never the upload bytes.
     const sha256 = crypto.createHash('sha256').update(sanitizedBuffer).digest('hex');
     const randomId = crypto.randomUUID();
-    const storagePath = `${reportId}/${randomId}.${mapping.ext}`;
+    const storagePath = `${reportId}/${randomId}.jpg`;
 
     const { error: uploadError } = await supabase.storage
       .from('evidence-private')
@@ -191,6 +214,24 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     if (uploadError) {
       console.error('[PROCESSING_UPLOAD_ERROR]', uploadError.message);
       throw new Error('Evidence storage failed.');
+    }
+
+    // Verify the stored object is byte-for-byte the data we hashed. Storage is
+    // the source of truth; if it differs, discard it and fail the upload.
+    const { data: storedBlob, error: downloadError } = await supabase.storage
+      .from('evidence-private')
+      .download(storagePath);
+    if (downloadError || !storedBlob) {
+      await supabase.storage.from('evidence-private').remove([storagePath]);
+      console.error('[PROCESSING_VERIFY_DOWNLOAD_ERROR]', downloadError?.message);
+      throw new Error('Could not verify stored evidence.');
+    }
+    const storedBytes = Buffer.from(await storedBlob.arrayBuffer());
+    const storedHash = crypto.createHash('sha256').update(storedBytes).digest('hex');
+    if (storedHash !== sha256) {
+      await supabase.storage.from('evidence-private').remove([storagePath]);
+      console.error('[PROCESSING_HASH_MISMATCH]', storagePath);
+      throw new Error('Stored evidence hash mismatch.');
     }
 
     const { data: evidenceRow, error: insertError } = await supabase
@@ -207,6 +248,7 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
 
     if (insertError) {
       console.error('[PROCESSING_DB_ERROR]', insertError.message);
+      await supabase.storage.from('evidence-private').remove([storagePath]);
       throw new Error('Evidence record could not be saved.');
     }
 

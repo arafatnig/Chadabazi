@@ -20,7 +20,7 @@ interface AppHeaderProps {
 
 export default function AppHeader({ onNavigateHome }: AppHeaderProps) {
   const router = useRouter();
-  const { currentUser, t, toggleLocale, signOut, reports } = useApp();
+  const { currentUser, t, toggleLocale, signOut, quickExit, reports } = useApp();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const homePath = currentUser ? getHomePathForRole(currentUser.role) : '/';
@@ -63,6 +63,18 @@ export default function AppHeader({ onNavigateHome }: AppHeaderProps) {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
+            {/* Safety: one click leaves the app and replaces browser history. */}
+            <button
+              type="button"
+              onClick={quickExit}
+              aria-label={t.common.quickExit}
+              title={t.common.quickExit}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#FAC5C5] bg-white px-3 py-1.5 text-xs font-semibold text-[#D70015] transition-colors hover:bg-[#FDECEC]"
+            >
+              <LogOutIcon className="h-3.5 w-3.5" />
+              <span>{t.common.quickExit}</span>
+            </button>
+
             {currentUser?.role === 'victim' && (
               <Link
                 href="/report"

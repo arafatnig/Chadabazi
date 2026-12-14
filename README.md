@@ -111,14 +111,12 @@ VALUES ('<AUTH_USER_UUID>', 'admin', 'ADM-01', 'system_admin', 'active');
 ## 5. Evidence handling
 
 - Up to **5 files**, **25 MB** each, per report.
-- Supported types: JPEG, PNG, WebP, MP3 (`audio/mpeg`), WAV, OGG, MP4, WebM, and PDF. Other types are rejected.
+- Supported types: **JPEG, PNG, WebP, and GIF only**. Audio, video, and PDF files are rejected because their container metadata cannot be removed reliably with the installed tooling.
 - The declared MIME type is checked against the file’s magic bytes before processing.
-- Photos are re-encoded to JPEG with `sharp`: EXIF, GPS, and device metadata are stripped and the image is resized and compressed.
-- Audio, video, and PDF files are stored **unmodified**. Only their SHA-256 fingerprint is added.
-- Every stored file is recorded with its SHA-256 hash and stored in the private `evidence-private` bucket.
-- If processing fails, the report and any partially stored evidence are removed.
-
-Because non-image files are not sanitised, remove metadata from audio, video, or PDF evidence before uploading when that matters.
+- Every accepted image is re-encoded to JPEG with `sharp`: EXIF, GPS, device, XMP, and comment metadata are stripped and the image is resized and compressed.
+- The SHA-256 hash is generated **after** sanitisation, and the stored object is re-downloaded and re-hashed so the recorded hash provably matches the bytes in storage.
+- Every stored file is recorded with its SHA-256 hash in the private `evidence-private` bucket.
+- There is **no direct-upload fallback**. If the processing service is unavailable, unsupported, or returns an error, the evidence upload is rejected and the report and any partially stored evidence are removed.
 
 ## 6. Security model
 

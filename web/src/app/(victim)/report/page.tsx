@@ -10,6 +10,14 @@ import { isValidIncidentDate, todayInDhaka } from '../../../lib/incidentDate';
 
 const DRAFT_KEY = 'chadabazi_report_offline_draft_v3';
 const MAX_BYTES = 25 * 1024 * 1024;
+// Keep this in sync with the server allow-list: only formats the processing
+// service can sanitize are accepted. Anything else is rejected, never stored.
+const ALLOWED_EVIDENCE_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 
 export default function SubmitReportPage() {
   const router = useRouter();
@@ -78,6 +86,13 @@ export default function SubmitReportPage() {
     const oversized = picked.find((f) => f.size > MAX_BYTES);
     if (oversized) {
       setFeedback({ type: 'err', text: `${oversized.name} ${t.reportForm.fileSizeError}` });
+      return;
+    }
+    const unsupported = picked.find(
+      (f) => !ALLOWED_EVIDENCE_MIME.has((f.type || '').split(';')[0].trim().toLowerCase())
+    );
+    if (unsupported) {
+      setFeedback({ type: 'err', text: `${unsupported.name} ${t.reportForm.fileTypeError}` });
       return;
     }
     setFeedback(null);
@@ -269,7 +284,7 @@ export default function SubmitReportPage() {
               <input
                 type="file"
                 multiple
-                accept="image/*,audio/*,video/mp4,video/webm,application/pdf"
+                accept="image/jpeg,image/png,image/webp,image/gif"
                 onChange={handleFileChange}
                 className="mt-3 block w-full text-xs text-[#48484A] file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-3.5 file:py-1.5 file:text-xs file:font-medium file:text-[#0071E3]"
               />

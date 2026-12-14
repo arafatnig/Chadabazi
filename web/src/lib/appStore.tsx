@@ -180,6 +180,7 @@ interface AppContextValue {
     password: string
   ) => Promise<{ ok: boolean; error?: string; redirect?: string }>;
   signOut: () => Promise<void>;
+  quickExit: () => void;
   submitReport: (input: {
     location_id: number;
     chadabazi_type: ReportRecord['chadabazi_type'];
@@ -465,6 +466,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuditLogs([]);
   }, []);
 
+  // Safety feature: clear the app session and immediately replace the current
+  // history entry with a neutral site. No report/user data goes in the URL.
+  const quickExit = useCallback(() => {
+    fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => {});
+    setCurrentUser(null);
+    setUsers([]);
+    setReports([]);
+    setAuditLogs([]);
+    window.location.replace('https://www.google.com');
+  }, []);
+
   const submitReport: AppContextValue['submitReport'] = useCallback(
     async (input) => {
       try {
@@ -586,6 +598,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         verifyEmailOtp,
         completeVictimCredentials,
         signOut,
+        quickExit,
         submitReport,
         submitAppeal,
         sendMessage,

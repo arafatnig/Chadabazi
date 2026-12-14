@@ -140,6 +140,10 @@ export async function GET() {
       );
     }
 
+    // Staff never receive raw victim identifiers. They see only the public
+    // pseudonym; victims keep their own UUID for "my reports" comparisons.
+    const staffView = me.role !== 'victim';
+
     const reports = filteredReports.map((r) => {
       const uaList = Array.isArray(r.urgency_assessments)
         ? r.urgency_assessments
@@ -158,7 +162,9 @@ export async function GET() {
       return {
         report_id: r.report_id,
         case_code: r.case_code,
-        victim_id: r.victim_id,
+        victim_id: staffView
+          ? profileMap.get(r.victim_id)?.pseudonym_id ?? 'ANON'
+          : r.victim_id,
         location_id: r.location_id,
         chadabazi_type: r.chadabazi_type,
         amount_demanded: Number(r.amount_demanded ?? 0),
@@ -210,14 +216,21 @@ export async function GET() {
         messages: (r.messages ?? [])
           .slice()
           .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-          .map((m) => ({
-            message_id: m.message_id,
-            sender_id: m.sender_id,
-            sender_role:
-              profileMap.get(m.sender_id)?.role === 'case_officer' ? 'case_officer' : 'victim',
-            body: m.body,
-            created_at: m.created_at,
-          })),
+          .map((m) => {
+            const senderRole = profileMap.get(m.sender_id)?.role;
+            return {
+              message_id: m.message_id,
+              // A victim's auth UUID is identity data: expose only their
+              // pseudonym to staff. Staff senders keep their own ID.
+              sender_id:
+                staffView && senderRole === 'victim'
+                  ? profileMap.get(m.sender_id)?.pseudonym_id ?? 'ANON'
+                  : m.sender_id,
+              sender_role: senderRole === 'case_officer' ? 'case_officer' : 'victim',
+              body: m.body,
+              created_at: m.created_at,
+            };
+          }),
         appeal: appeal
           ? {
               appeal_id: appeal.appeal_id,
@@ -274,18 +287,22 @@ export async function GET() {
         console.error('[DATA_MFA_INFO_ERROR]', err);
       }
 
-      users = (allProfiles ?? []).map((p) => ({
-        user_id: p.user_id,
-        username: p.username ?? p.pseudonym_id,
-        display_name: p.pseudonym_id,
-        pseudonym_id: p.pseudonym_id,
-        role: p.role,
-        status: p.status,
-        strike_count: p.strike_count,
-        created_at: p.created_at,
-        mfa_email_masked: mfaInfo.get(p.user_id)?.masked ?? '',
-        mfa_configured: mfaInfo.get(p.user_id)?.configured ?? false,
-      }));
+      // The staff directory must never list victim accounts: their usernames
+      // and pseudonyms are identity data and are not needed for administration.
+      users = (allProfiles ?? [])
+        .filter((p) => p.role !== 'victim')
+        .map((p) => ({
+          user_id: p.user_id,
+          username: p.username ?? p.pseudonym_id,
+          display_name: p.pseudonym_id,
+          pseudonym_id: p.pseudonym_id,
+          role: p.role,
+          status: p.status,
+          strike_count: p.strike_count,
+          created_at: p.created_at,
+          mfa_email_masked: mfaInfo.get(p.user_id)?.masked ?? '',
+          mfa_configured: mfaInfo.get(p.user_id)?.configured ?? false,
+        }));
 
       const { data: logs } = await supabaseAdmin
         .from('audit_logs')

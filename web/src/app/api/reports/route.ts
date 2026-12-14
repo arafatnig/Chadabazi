@@ -5,6 +5,15 @@ import { isValidIncidentDate } from '../../../lib/incidentDate';
 import { hasMatchingSignature } from '../../../lib/fileSignature';
 
 const ALLOWED_TYPES = new Set(['shop', 'transport', 'construction', 'street', 'other']);
+// Only formats the processing service can actually sanitize are accepted.
+// Audio/video/PDF containers would be stored with metadata intact, so they
+// are rejected before a report row is even created.
+const ALLOWED_EVIDENCE_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_FILES = 5;
 
@@ -100,6 +109,18 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      const mime = file.type.split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_EVIDENCE_MIME.has(mime)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              'Only JPEG, PNG, WebP, and GIF images can be safely sanitized. ' +
+              'Audio, video, and PDF files are rejected.',
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const processorUrl = process.env.NEXT_PUBLIC_PROCESSOR_URL;
@@ -145,7 +166,9 @@ export async function POST(req: Request) {
     const processorToken = session.accessToken as string;
 
     // 2. Process & store evidence files. Any failure discards the whole report
-    // so a submission never exists with unsanitised evidence.
+    // so a submission never exists with unsanitised evidence. There is no
+    // direct-upload fallback: no processor, no evidence, no report.
+    let rejectionMessage: string | null = null;
     for (const file of files) {
       try {
         const procForm = new FormData();
@@ -156,7 +179,19 @@ export async function POST(req: Request) {
           headers: { Authorization: `Bearer ${processorToken}` },
           body: procForm,
         });
-        if (!procRes.ok) throw new Error(`Processor responded with ${procRes.status}.`);
+        if (!procRes.ok) {
+          let detail = '';
+          try {
+            const body = (await procRes.json()) as { error?: string };
+            if (typeof body?.error === 'string') detail = body.error;
+          } catch {
+            /* non-JSON error body: use a generic message below */
+          }
+          if ((procRes.status === 400 || procRes.status === 415) && detail) {
+            rejectionMessage = detail;
+          }
+          throw new Error(`Processor responded with ${procRes.status}.`);
+        }
       } catch (err) {
         console.error('[EVIDENCE_PROCESS_ERROR]', err);
         const { data: stored } = await supabaseAdmin
@@ -169,8 +204,11 @@ export async function POST(req: Request) {
         }
         await supabaseAdmin.from('reports').delete().eq('report_id', reportId);
         return NextResponse.json(
-          { ok: false, error: 'Evidence could not be processed. Please retry.' },
-          { status: 503 }
+          {
+            ok: false,
+            error: rejectionMessage || 'Evidence could not be processed. Please retry.',
+          },
+          { status: rejectionMessage ? 400 : 503 }
         );
       }
     }

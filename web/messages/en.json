@@ -141,12 +141,13 @@
     "accusedPlaceholder": "Physical traits, aliases, vehicle numbers, or local group name...",
     "fastTrackLabel": "Threat is happening right now (Request Fast-Track review)",
     "evidenceLabel": "Attach Evidence",
-    "evidenceHint": "Photo, Audio, Video, or PDF (Max 25 MB per file)",
-    "metadataNotice": "Photos are stripped of EXIF, GPS, and device tags; other files are stored unmodified. Every file is SHA-256 hashed.",
+    "evidenceHint": "JPEG, PNG, WebP, or GIF image only (Max 25 MB per file). Audio, video, and PDF are not accepted.",
+    "metadataNotice": "Every image is re-encoded to remove EXIF, GPS, and device tags, then SHA-256 hashed before private storage. Files that cannot be sanitized are rejected.",
     "rateLimitNotice": "Limit: up to 3 reports per 24 hours.",
     "rateLimitError": "Submission limit reached: maximum 3 reports allowed per 24 hours.",
     "locationError": "Please select a complete incident location.",
     "fileSizeError": "exceeds the 25 MB limit.",
+    "fileTypeError": "is not supported. Only JPEG, PNG, WebP, and GIF images are accepted.",
     "submitSuccess": "Report submitted and evidence sanitized successfully."
   },
   "allegations": {
