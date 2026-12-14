@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS public.rate_limit_counters (
   locked_until TIMESTAMPTZ
 );
 GRANT ALL ON public.rate_limit_counters TO service_role;
+-- Server-only table: RLS enabled with no policies = deny anon/authenticated.
+ALTER TABLE public.rate_limit_counters ENABLE ROW LEVEL SECURITY;
 
 -- Increment/start a windowed counter. Returns whether the request is allowed.
 CREATE OR REPLACE FUNCTION public.consume_rate_limit(
