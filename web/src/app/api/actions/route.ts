@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
 import { calculateUrgencyDueAt, type UrgencyLevel } from '../../../lib/caseLifecycle';
+import {
+  isDisposableEmail,
+  isPlaceholderEmail,
+  isValidEmailFormat,
+  normalizeEmail,
+  verifyEmailDomainHasMx,
+} from '../../../lib/server/authSecurity';
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
 
@@ -295,6 +302,7 @@ export async function POST(req: Request) {
         const cleanUser = String(body.username || '').trim().toLowerCase();
         const password = String(body.password || '').trim();
         const role = String(body.role || 'evidence_reviewer');
+        const email = normalizeEmail(String(body.email || ''));
 
         if (!STAFF_ROLES.has(role)) {
           return NextResponse.json({ ok: false, error: 'Invalid staff role.' }, { status: 400 });
@@ -302,6 +310,23 @@ export async function POST(req: Request) {
         if (!cleanUser || password.length < 8) {
           return NextResponse.json(
             { ok: false, error: 'Username and password (min 8 chars) are required.' },
+            { status: 400 }
+          );
+        }
+        // Staff sign-in requires this address for the second-factor OTP.
+        if (
+          !isValidEmailFormat(email) ||
+          isDisposableEmail(email) ||
+          isPlaceholderEmail(email)
+        ) {
+          return NextResponse.json(
+            { ok: false, error: 'A valid, permanent email address is required for staff sign-in.' },
+            { status: 400 }
+          );
+        }
+        if (!(await verifyEmailDomainHasMx(email))) {
+          return NextResponse.json(
+            { ok: false, error: 'That email domain cannot receive mail. Please use another address.' },
             { status: 400 }
           );
         }
@@ -328,11 +353,17 @@ export async function POST(req: Request) {
         const staffCode = `${prefixMap[role] ?? 'STF'}-${String((count ?? 0) + 1).padStart(2, '0')}`;
 
         const { data: createdAuth, error: authErr } = await supabaseAdmin.auth.admin.createUser({
-          email: `${cleanUser}@staff.chadabazi.local`,
+          email,
           password,
           email_confirm: true,
         });
         if (authErr || !createdAuth?.user) {
+          if (authErr && /already|registered|exists/i.test(authErr.message)) {
+            return NextResponse.json(
+              { ok: false, error: 'That email is already in use.' },
+              { status: 409 }
+            );
+          }
           return dbError('CREATE_STAFF_AUTH_ERROR', authErr ?? 'No auth user returned');
         }
 
@@ -344,7 +375,11 @@ export async function POST(req: Request) {
           status: 'active',
           strike_count: 0,
         });
-        if (profErr) return dbError('CREATE_STAFF_PROFILE_ERROR', profErr);
+        if (profErr) {
+          // Do not leave an orphaned Auth user without a profile.
+          await supabaseAdmin.auth.admin.deleteUser(createdAuth.user.id);
+          return dbError('CREATE_STAFF_PROFILE_ERROR', profErr);
+        }
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
@@ -364,15 +399,87 @@ export async function POST(req: Request) {
         if (!STAFF_ROLES.has(newRole)) {
           return NextResponse.json({ ok: false, error: 'Invalid staff role.' }, { status: 400 });
         }
+
+        const { data: target } = await supabaseAdmin
+          .from('profiles')
+          .select('role, session_version')
+          .eq('user_id', targetUserId)
+          .maybeSingle();
+        if (!target) {
+          return NextResponse.json({ ok: false, error: 'User not found.' }, { status: 404 });
+        }
+
+        const updates: { role: string; session_version?: number } = { role: newRole };
+        if (target.role !== newRole) {
+          // Force a fresh sign-in so the new role is covered by the 2FA flow.
+          updates.session_version = (target.session_version ?? 0) + 1;
+        }
+
         const { error } = await supabaseAdmin
           .from('profiles')
-          .update({ role: newRole })
+          .update(updates)
           .eq('user_id', targetUserId);
         if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
           action: `STAFF_ROLE_UPDATED (${newRole})`,
+          entity: 'profile',
+          entity_id: targetUserId,
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      case 'update_staff_email': {
+        if (actor.role !== 'system_admin') {
+          return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
+        }
+        const targetUserId = String(body.targetUserId || '');
+        const email = normalizeEmail(String(body.email || ''));
+        if (
+          !isValidEmailFormat(email) ||
+          isDisposableEmail(email) ||
+          isPlaceholderEmail(email)
+        ) {
+          return NextResponse.json(
+            { ok: false, error: 'A valid, permanent email address is required.' },
+            { status: 400 }
+          );
+        }
+
+        const { data: target } = await supabaseAdmin
+          .from('profiles')
+          .select('user_id, role')
+          .eq('user_id', targetUserId)
+          .maybeSingle();
+        if (!target || target.role === 'victim') {
+          return NextResponse.json({ ok: false, error: 'Staff member not found.' }, { status: 404 });
+        }
+
+        if (!(await verifyEmailDomainHasMx(email))) {
+          return NextResponse.json(
+            { ok: false, error: 'That email domain cannot receive mail. Please use another address.' },
+            { status: 400 }
+          );
+        }
+
+        const { error } = await supabaseAdmin.auth.admin.updateUserById(targetUserId, {
+          email,
+          email_confirm: true,
+        });
+        if (error) {
+          if (/already|registered|exists/i.test(error.message)) {
+            return NextResponse.json(
+              { ok: false, error: 'That email is already in use.' },
+              { status: 409 }
+            );
+          }
+          return dbError('UPDATE_STAFF_EMAIL_ERROR', error);
+        }
+
+        await supabaseAdmin.from('audit_logs').insert({
+          actor_id: actor.user_id,
+          action: 'STAFF_MFA_EMAIL_UPDATED',
           entity: 'profile',
           entity_id: targetUserId,
         });

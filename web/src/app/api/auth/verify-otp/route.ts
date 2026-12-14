@@ -131,6 +131,19 @@ export async function POST(req: Request) {
       );
     }
 
+    // Staff must complete password + email second factor. This passwordless
+    // victim flow must never issue a session for a staff account.
+    if (profile.role !== 'victim') {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Staff accounts must sign in with username, password, and email verification.',
+        },
+        { status: 403 }
+      );
+    }
+
     const res = NextResponse.json({
       ok: true,
       needsCredentials: !profile.username,

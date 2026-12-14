@@ -94,7 +94,7 @@ Without Supabase credentials the app cannot authenticate or submit reports. Evid
 
 **Victim sign-up:** the reporter enters an email address, receives a one-time code, verifies it, and then chooses a username and password. The profile is anonymous: only an HMAC hash of the email is stored.
 
-**Staff accounts:** a `system_admin` creates them from the admin page. Staff sign in with a username and password; their internal Auth email is `<username>@staff.chadabazi.local`.
+**Staff accounts:** a `system_admin` creates them from the admin page with a real email address. Staff sign in with a username and password, then enter a 6-digit code sent to that email (two-factor authentication). Legacy accounts created with an internal `@chadabazi.local` address are asked to enroll a real email once, then use that address for every later sign-in. The admin staff table shows whether each account has a 2FA email and lets the administrator set or replace it.
 
 **First administrator:** there is no seeded admin, so bootstrap one manually:
 
@@ -124,7 +124,8 @@ Because non-image files are not sanitised, remove metadata from audio, video, or
 
 - Row Level Security is enabled on application tables; privileged access uses the service-role key only in server-side code.
 - Session cookies are HMAC-signed, `HttpOnly`, and `Secure` in production; `session_version` allows revocation.
-- Email addresses are stored only as HMAC-SHA256 hashes with a server-side pepper.
+- Staff sign-in requires two factors: password plus a short-lived email OTP. The passwordless victim OTP flow cannot issue a staff session.
+- Email addresses are stored only as HMAC-SHA256 hashes with a server-side pepper; the Auth email is used solely to deliver OTP codes.
 - OTP send/verify and login attempts are rate-limited through database-backed counters, so limits survive restarts and work across instances.
 - Disposable email domains are blocked and the recipient domain must have valid MX records.
 - The audit log is append-only: a database trigger rejects updates and deletes.

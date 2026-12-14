@@ -232,6 +232,20 @@ export function generatePseudonymId(): string {
   return `ANON-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}`;
 }
 
+// Receives mail? Addresses like admin@chadabazi.local are internal-only
+// identifiers and can never receive a one-time code.
+export function isPlaceholderEmail(email: string): boolean {
+  const domain = normalizeEmail(email).split('@')[1] ?? '';
+  return domain.endsWith('.local') || domain.endsWith('.internal');
+}
+
+export function maskEmail(email: string): string {
+  const normalized = normalizeEmail(email);
+  const [local, domain] = normalized.split('@');
+  if (!local || !domain) return '***';
+  return `${local.slice(0, 1)}***@${domain}`;
+}
+
 // ─── Shared (database-backed) rate limiting ──────────────────────────────────
 // Migration 009 creates the counter table and RPC functions. Using the DB
 // instead of process memory makes limits survive restarts and work across

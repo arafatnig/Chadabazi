@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isPlaceholderEmail, maskEmail } from '../../../lib/server/authSecurity';
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
 
@@ -238,6 +239,8 @@ export async function GET() {
       status: string;
       strike_count: number;
       created_at: string;
+      mfa_email_masked?: string;
+      mfa_configured?: boolean;
     }> = [];
     let auditLogs: Array<{
       log_id: string;
@@ -250,6 +253,27 @@ export async function GET() {
     }> = [];
 
     if (me.role === 'system_admin') {
+      // Auth emails are never stored in profiles. Only the administrator sees
+      // a masked hint so they can tell which staff accounts can receive 2FA codes.
+      const mfaInfo = new Map<string, { masked: string; configured: boolean }>();
+      try {
+        const { data: authUsers } = await supabaseAdmin.auth.admin.listUsers({
+          page: 1,
+          perPage: 1000,
+        });
+        for (const u of authUsers?.users ?? []) {
+          if (u.email) {
+            const placeholder = isPlaceholderEmail(u.email);
+            mfaInfo.set(u.id, {
+              masked: placeholder ? '' : maskEmail(u.email),
+              configured: !placeholder,
+            });
+          }
+        }
+      } catch (err) {
+        console.error('[DATA_MFA_INFO_ERROR]', err);
+      }
+
       users = (allProfiles ?? []).map((p) => ({
         user_id: p.user_id,
         username: p.username ?? p.pseudonym_id,
@@ -259,6 +283,8 @@ export async function GET() {
         status: p.status,
         strike_count: p.strike_count,
         created_at: p.created_at,
+        mfa_email_masked: mfaInfo.get(p.user_id)?.masked ?? '',
+        mfa_configured: mfaInfo.get(p.user_id)?.configured ?? false,
       }));
 
       const { data: logs } = await supabaseAdmin

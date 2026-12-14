@@ -1,9 +1,19 @@
 import { NextResponse } from 'next/server';
-import { checkSimpleRateLimit, clientIpHash } from '../../../../lib/server/authSecurity';
+import {
+  checkOtpRateLimit,
+  checkSimpleRateLimit,
+  clientIpHash,
+  hashEmailForRegistry,
+  isPlaceholderEmail,
+  maskEmail,
+} from '../../../../lib/server/authSecurity';
 import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
 import {
+  MFA_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  mfaCookieOptions,
   sessionCookieOptions,
+  signMfaToken,
   signSessionToken,
 } from '../../../../lib/server/session';
 
@@ -80,6 +90,69 @@ export async function POST(req: Request) {
         { ok: false, error: 'Invalid username or password.' },
         { status: 401 }
       );
+    }
+
+    // Staff accounts must complete a second factor (email OTP) before a
+    // session is issued. Victims keep the single-step password sign-in.
+    if (profile.role !== 'victim') {
+      const version = profile.session_version ?? 0;
+
+      // Legacy staff accounts may still carry an unroutable @*.local address.
+      // They must enroll a real email before any code can be delivered.
+      if (isPlaceholderEmail(email)) {
+        const pending = signMfaToken(profile.user_id, version);
+        const res = NextResponse.json({ ok: true, mfaEnrollmentRequired: true });
+        res.cookies.set(MFA_COOKIE_NAME, pending, mfaCookieOptions());
+        return res;
+      }
+
+      const emailHash = hashEmailForRegistry(email);
+      const lock = await checkOtpRateLimit(emailHash);
+      if (!lock.allowed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Too many failed attempts. Verification is locked for 15 minutes.',
+          },
+          { status: 429 }
+        );
+      }
+
+      const sendRate = await checkSimpleRateLimit(
+        `mfa-send:${profile.user_id}`,
+        5,
+        15 * 60 * 1000
+      );
+      if (!sendRate.allowed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Too many verification codes requested. Please try again later.',
+          },
+          { status: 429 }
+        );
+      }
+
+      const { error: otpError } = await supabaseAuth.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false },
+      });
+      if (otpError) {
+        console.error('[MFA_OTP_SEND_ERROR]', otpError.message);
+        return NextResponse.json(
+          { ok: false, error: 'Unable to send a verification code. Please try again.' },
+          { status: 503 }
+        );
+      }
+
+      const pending = signMfaToken(profile.user_id, version);
+      const res = NextResponse.json({
+        ok: true,
+        mfaRequired: true,
+        emailHint: maskEmail(email),
+      });
+      res.cookies.set(MFA_COOKIE_NAME, pending, mfaCookieOptions());
+      return res;
     }
 
     const token = signSessionToken({

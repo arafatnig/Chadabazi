@@ -20,6 +20,7 @@ export default function SystemAdminPage() {
     t,
     createStaffAccount,
     updateStaffRole,
+    updateStaffEmail,
     resolveAppeal,
     blockUser,
     verifyAdminPassword,
@@ -31,14 +32,23 @@ export default function SystemAdminPage() {
   // New Staff Provisioning State (with Admin-configurable Username & Password)
   const [displayName, setDisplayName] = useState('');
   const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newRole, setNewRole] = useState<Exclude<UserRole, 'victim'>>('evidence_reviewer');
 
   // Password-Gated Reveal Modal State
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [pendingRevealUserId, setPendingRevealUserId] = useState<string | null>(null);
   const [adminPassInput, setAdminPassInput] = useState('');
+  const [showAdminPass, setShowAdminPass] = useState(false);
   const [adminPassError, setAdminPassError] = useState<string | null>(null);
+
+  // Update staff 2FA email modal state
+  const [pendingEmailUserId, setPendingEmailUserId] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSaving, setEmailSaving] = useState(false);
 
   useEffect(() => {
     if (!ready) return;
@@ -82,6 +92,7 @@ export default function SystemAdminPage() {
     const res = await createStaffAccount({
       displayName,
       username: newUsername,
+      email: newEmail,
       password: newPassword,
       role: newRole,
     });
@@ -91,6 +102,7 @@ export default function SystemAdminPage() {
     }
     setDisplayName('');
     setNewUsername('');
+    setNewEmail('');
     setNewPassword('');
     setNotice({ type: 'ok', text: t.staff.staffCreated });
   };
@@ -119,6 +131,23 @@ export default function SystemAdminPage() {
     setPendingRevealUserId(null);
     setAdminPassInput('');
     setAdminPassError(null);
+  };
+
+  const handleConfirmEmailUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEmailUserId) return;
+    setEmailError(null);
+    setEmailSaving(true);
+    const res = await updateStaffEmail(pendingEmailUserId, emailInput);
+    setEmailSaving(false);
+    if (!res.ok) {
+      setEmailError(res.error || 'Could not update email.');
+      return;
+    }
+    setPendingEmailUserId(null);
+    setEmailInput('');
+    setEmailError(null);
+    setNotice({ type: 'ok', text: t.staff.emailUpdatedMsg });
   };
 
   return (
@@ -216,16 +245,45 @@ export default function SystemAdminPage() {
 
                 <div>
                   <label className="block text-xs font-medium text-[#6E6E73]">
-                    {t.staff.staffPasswordLabel}
+                    {t.staff.staffEmailLabel}
                   </label>
                   <input
-                    type="password"
+                    type="email"
                     required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder={t.staff.staffPasswordPlaceholder}
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder={t.staff.staffEmailPlaceholder}
                     className="mt-1.5 w-full rounded-xl border border-[#D2D2D7] bg-white px-3 py-2 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6E6E73]">
+                    {t.staff.staffPasswordLabel}
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder={t.staff.staffPasswordPlaceholder}
+                      className="w-full rounded-xl border border-[#D2D2D7] bg-white px-3 py-2 pr-10 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((v) => !v)}
+                      aria-label={showNewPassword ? t.staff.hidePassword : t.staff.showPassword}
+                      title={showNewPassword ? t.staff.hidePassword : t.staff.showPassword}
+                      className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#86868B] hover:text-[#1D1D1F]"
+                    >
+                      {showNewPassword ? (
+                        <EyeOffIcon className="h-4 w-4" />
+                      ) : (
+                        <EyeIcon className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -270,6 +328,7 @@ export default function SystemAdminPage() {
                       <th className="px-5 py-3">{t.staff.colStaffId}</th>
                       <th className="px-5 py-3">{t.staff.colName}</th>
                       <th className="px-5 py-3">{t.staff.colUsername}</th>
+                      <th className="px-5 py-3">{t.staff.colMfaEmail}</th>
                       <th className="px-5 py-3">{t.staff.colPassword}</th>
                       <th className="px-5 py-3">{t.staff.colRole}</th>
                       <th className="px-5 py-3">{t.staff.colStatus}</th>
@@ -288,6 +347,30 @@ export default function SystemAdminPage() {
                           </td>
                           <td className="px-5 py-3.5 font-mono text-xs text-[#1D1D1F]">
                             {st.username}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-2">
+                              {st.mfa_configured ? (
+                                <span className="text-xs font-medium text-[#1D8348]">
+                                  {st.mfa_email_masked || t.staff.mfaConfigured}
+                                </span>
+                              ) : (
+                                <span className="text-xs font-medium text-[#D70015]">
+                                  {t.staff.mfaNotSet}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingEmailUserId(st.user_id);
+                                  setEmailInput('');
+                                  setEmailError(null);
+                                }}
+                                className="rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 text-[11px] font-medium text-[#6E6E73] transition-colors hover:border-[#0071E3] hover:text-[#0071E3]"
+                              >
+                                {t.staff.setMfaEmailBtn}
+                              </button>
+                            </div>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="flex items-center gap-2">
@@ -533,14 +616,29 @@ export default function SystemAdminPage() {
                 <label className="block text-xs font-medium text-[#6E6E73]">
                   {t.staff.adminPasswordInput}
                 </label>
-                <input
-                  type="password"
-                  required
-                  autoFocus
-                  value={adminPassInput}
-                  onChange={(e) => setAdminPassInput(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 py-2.5 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
-                />
+                <div className="relative mt-1.5">
+                  <input
+                    type={showAdminPass ? 'text' : 'password'}
+                    required
+                    autoFocus
+                    value={adminPassInput}
+                    onChange={(e) => setAdminPassInput(e.target.value)}
+                    className="w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 py-2.5 pr-11 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPass((v) => !v)}
+                    aria-label={showAdminPass ? t.staff.hidePassword : t.staff.showPassword}
+                    title={showAdminPass ? t.staff.hidePassword : t.staff.showPassword}
+                    className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#86868B] hover:text-[#1D1D1F]"
+                  >
+                    {showAdminPass ? (
+                      <EyeOffIcon className="h-4 w-4" />
+                    ) : (
+                      <EyeIcon className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2">
@@ -556,6 +654,79 @@ export default function SystemAdminPage() {
                   className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED]"
                 >
                   {t.staff.revealBtn}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Update Staff 2FA Email Modal */}
+      {pendingEmailUserId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/30 backdrop-blur-sm"
+            onClick={() => setPendingEmailUserId(null)}
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-[#E5E5EA] bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#F2F2F7] text-[#1D1D1F]">
+                  <LockIcon className="h-4 w-4" />
+                </span>
+                <h3 className="text-sm font-semibold text-[#1D1D1F]">
+                  {t.staff.updateMfaEmailTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingEmailUserId(null)}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[#86868B] hover:bg-[#F5F5F7]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-[#6E6E73]">
+              {t.staff.updateMfaEmailDesc}
+            </p>
+
+            {emailError && (
+              <div className="mt-3 rounded-xl border border-[#FAC5C5] bg-[#FDECEC] px-3 py-2 text-xs font-medium text-[#D70015]">
+                {emailError}
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmEmailUpdate} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#6E6E73]">
+                  {t.staff.staffEmailLabel}
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder={t.staff.staffEmailPlaceholder}
+                  className="mt-1.5 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 py-2.5 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingEmailUserId(null)}
+                  className="rounded-xl border border-[#D2D2D7] bg-white px-4 py-2 text-xs font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={emailSaving}
+                  className="rounded-xl bg-[#0071E3] px-4 py-2 text-xs font-medium text-white hover:bg-[#0077ED] disabled:opacity-50"
+                >
+                  {emailSaving ? t.common.loading : t.staff.setMfaEmailBtn}
                 </button>
               </div>
             </form>

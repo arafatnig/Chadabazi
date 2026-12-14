@@ -31,6 +31,8 @@ export interface UserAccount {
   status: AccountStatus;
   strike_count: number;
   created_at: string;
+  mfa_email_masked?: string;
+  mfa_configured?: boolean;
 }
 
 export interface EvidenceFile {
@@ -149,6 +151,19 @@ interface AppContextValue {
   signInWithCredentials: (
     username: string,
     password: string
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    redirect?: string;
+    mfaRequired?: boolean;
+    mfaEnrollmentRequired?: boolean;
+    emailHint?: string;
+  }>;
+  enrollStaffMfa: (
+    email: string
+  ) => Promise<{ ok: boolean; error?: string; emailHint?: string }>;
+  verifyStaffMfa: (
+    code: string
   ) => Promise<{ ok: boolean; error?: string; redirect?: string }>;
   requestEmailOtp: (email: string) => Promise<{ ok: boolean; error?: string }>;
   verifyEmailOtp: (email: string, code: string) => Promise<{
@@ -204,10 +219,15 @@ interface AppContextValue {
   createStaffAccount: (input: {
     displayName: string;
     username: string;
+    email: string;
     password: string;
     role: Exclude<UserRole, 'victim'>;
   }) => Promise<{ ok: boolean; error?: string }>;
   updateStaffRole: (targetUserId: string, newRole: Exclude<UserRole, 'victim'>) => Promise<void>;
+  updateStaffEmail: (
+    targetUserId: string,
+    email: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   verifyAdminPassword: (password: string) => Promise<boolean>;
 }
 
@@ -299,8 +319,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ok: boolean;
           error?: string;
           user?: UserAccount;
+          mfaRequired?: boolean;
+          mfaEnrollmentRequired?: boolean;
+          emailHint?: string;
         };
-        if (!data.ok || !data.user) {
+        if (!data.ok) {
+          return { ok: false, error: data.error || t.auth.invalidCredentials };
+        }
+        if (data.mfaEnrollmentRequired) {
+          return { ok: true, mfaEnrollmentRequired: true };
+        }
+        if (data.mfaRequired) {
+          return { ok: true, mfaRequired: true, emailHint: data.emailHint };
+        }
+        if (!data.user) {
           return { ok: false, error: data.error || t.auth.invalidCredentials };
         }
         await refreshData();
@@ -310,6 +342,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [refreshData, t.auth.invalidCredentials]
+  );
+
+  const enrollStaffMfa = useCallback(async (email: string) => {
+    try {
+      const res = await fetch('/api/auth/mfa/enroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      return (await res.json()) as { ok: boolean; error?: string; emailHint?: string };
+    } catch {
+      return { ok: false, error: 'Network error while setting up verification.' };
+    }
+  }, []);
+
+  const verifyStaffMfa = useCallback(
+    async (code: string) => {
+      try {
+        const res = await fetch('/api/auth/verify-2fa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          user?: UserAccount;
+        };
+        if (!data.ok || !data.user) {
+          return { ok: false, error: data.error || t.auth.wrongOtpError };
+        }
+        await refreshData();
+        return { ok: true, redirect: getHomePathForRole(data.user.role) };
+      } catch {
+        return { ok: false, error: 'Network error while verifying the code.' };
+      }
+    },
+    [refreshData, t.auth.wrongOtpError]
   );
 
   const requestEmailOtp = useCallback(async (email: string) => {
@@ -476,6 +546,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [postAction]
   );
 
+  const updateStaffEmail = useCallback(
+    (targetUserId: string, email: string) =>
+      postAction({ type: 'update_staff_email', targetUserId, email }),
+    [postAction]
+  );
+
   const verifyAdminPassword = useCallback(async (password: string) => {
     try {
       const res = await fetch('/api/actions', {
@@ -504,6 +580,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         formatLocation,
         refreshData,
         signInWithCredentials,
+        enrollStaffMfa,
+        verifyStaffMfa,
         requestEmailOtp,
         verifyEmailOtp,
         completeVictimCredentials,
@@ -518,6 +596,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         blockUser,
         createStaffAccount,
         updateStaffRole,
+        updateStaffEmail,
         verifyAdminPassword,
       }}
     >
