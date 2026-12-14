@@ -5,6 +5,7 @@ node_modules/
 # Next.js build output
 web/.next/
 web/out/
+*.tsbuildinfo
 
 # Environment variables & secrets (NEVER commit)
 .env

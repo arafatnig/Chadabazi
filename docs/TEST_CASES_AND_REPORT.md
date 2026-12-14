@@ -71,3 +71,9 @@ node verify-project.js   # SUMMARY 20 / 20 checks passed
 - Real OTP delivery requires Supabase SMTP to be configured **and** the auth email
   template to include `{{ .Token }}`; that is a Supabase dashboard setting, not
   application code.
+- **Apply migration `010_victim_identity_protection.sql`** (or re-run
+  `supabase/FULL_SETUP_RUN_ONCE.sql`) in the Supabase SQL editor. It tightens the
+  `profiles` policy so even a system-admin browser token cannot read victim
+  username/pseudonym rows. The API-level protection and the `identity_hashes`
+  revocation are already verified live; this last SQL step could not be applied
+  from the build environment because it requires database-owner access.

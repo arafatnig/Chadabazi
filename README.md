@@ -10,7 +10,7 @@ An anonymous, evidence-based platform for reporting and tracking extortion (*cha
 web/                  Next.js 14 app (App Router, TypeScript, Tailwind)
 processing-service/   Express service: validates, sanitises, hashes, and stores evidence
 supabase/
-  migrations/         Schema, RLS, guards, and rate limiting (run 001–009 in order)
+  migrations/         Schema, RLS, guards, rate limiting, identity protection (run 001–010 in order)
   seed/               bd_locations.sql
 ```
 
@@ -24,7 +24,7 @@ supabase/
 ## 1. Set up Supabase
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. In the SQL Editor, run every migration in `supabase/migrations/` **in numeric order**, `001` through `009`. Migration `009` creates the rate-limit table and RPC functions the app depends on.
+2. In the SQL Editor, run every migration in `supabase/migrations/` **in numeric order**, `001` through `010`. Migration `009` creates the rate-limit table and RPC functions the app depends on; migration `010` denies staff direct access to victim identity rows. You can also run `supabase/FULL_SETUP_RUN_ONCE.sql` once, which applies all of them.
 3. Run `supabase/seed/bd_locations.sql` to load the location list.
 4. Under **Storage**, create a **private** bucket named `evidence-private`. Do not make it public.
 5. Under **Authentication → Email**, make sure email sign-in is enabled and that the OTP email template includes `{{ .Token }}`. Configure custom SMTP before production use.
