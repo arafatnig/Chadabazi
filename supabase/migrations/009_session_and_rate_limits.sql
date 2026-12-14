@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.rate_limit_counters (
   reset_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   locked_until TIMESTAMPTZ
 );
+GRANT ALL ON public.rate_limit_counters TO service_role;
 
 -- Increment/start a windowed counter. Returns whether the request is allowed.
 CREATE OR REPLACE FUNCTION public.consume_rate_limit(

@@ -241,8 +241,9 @@ const LOCK_DURATION_MS = 15 * 60 * 1000;
 
 type RateRow = { allowed?: boolean; locked?: boolean; retry_after_seconds?: number };
 
-function firstRow(data: unknown): RateRow {
-  return ((Array.isArray(data) ? data[0] : data) as RateRow | undefined) ?? {};
+function firstRow(data: unknown): RateRow | null {
+  const row = Array.isArray(data) ? data[0] : data;
+  return (row as RateRow | undefined) ?? null;
 }
 
 export async function checkOtpRateLimit(emailHash: string): Promise<{
@@ -250,12 +251,16 @@ export async function checkOtpRateLimit(emailHash: string): Promise<{
   retryAfterSeconds?: number;
 }> {
   const { supabaseAdmin } = getSupabaseServerClients();
-  const { data } = await supabaseAdmin.rpc('check_rate_state', {
+  const { data, error } = await supabaseAdmin.rpc('check_rate_state', {
     p_key: `otp-fail:${emailHash}`,
   });
   const row = firstRow(data);
+  if (error || !row || typeof row.allowed !== 'boolean') {
+    console.error('[OTP_RATE_CHECK_ERROR]', error?.message ?? 'No response from rate-limit RPC');
+    return { allowed: false, retryAfterSeconds: 60 };
+  }
   return {
-    allowed: row.allowed !== false,
+    allowed: row.allowed,
     retryAfterSeconds: row.retry_after_seconds ?? 0,
   };
 }
@@ -265,14 +270,18 @@ export async function recordOtpFailure(emailHash: string): Promise<{
   remainingAttempts: number;
 }> {
   const { supabaseAdmin } = getSupabaseServerClients();
-  const { data } = await supabaseAdmin.rpc('record_otp_failure', {
+  const { data, error } = await supabaseAdmin.rpc('record_otp_failure', {
     p_key: `otp-fail:${emailHash}`,
     p_max: MAX_OTP_FAILURES,
     p_lock_ms: LOCK_DURATION_MS,
   });
   const row = firstRow(data);
+  if (error || !row || typeof row.locked !== 'boolean') {
+    console.error('[OTP_FAILURE_RECORD_ERROR]', error?.message ?? 'No response from rate-limit RPC');
+    return { locked: true, remainingAttempts: 0 };
+  }
   return {
-    locked: row.locked === true,
+    locked: row.locked,
     remainingAttempts: row.locked ? 0 : Math.max(0, MAX_OTP_FAILURES - 1),
   };
 }
@@ -296,14 +305,18 @@ export async function checkSimpleRateLimit(
   windowMs: number
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
   const { supabaseAdmin } = getSupabaseServerClients();
-  const { data } = await supabaseAdmin.rpc('consume_rate_limit', {
+  const { data, error } = await supabaseAdmin.rpc('consume_rate_limit', {
     p_key: key,
     p_max: maxAttempts,
     p_window_ms: windowMs,
   });
   const row = firstRow(data);
+  if (error || !row || typeof row.allowed !== 'boolean') {
+    console.error('[RATE_LIMIT_RPC_ERROR]', error?.message ?? 'No response from rate-limit RPC');
+    return { allowed: false, retryAfterSeconds: 60 };
+  }
   return {
-    allowed: row.allowed !== false,
+    allowed: row.allowed,
     retryAfterSeconds: row.retry_after_seconds ?? 0,
   };
 }
