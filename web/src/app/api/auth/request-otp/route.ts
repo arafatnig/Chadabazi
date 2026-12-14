@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     }
 
     // Limit OTP emails (email-bombing) before doing any DNS work.
-    const sendRate = checkSimpleRateLimit(
+    const sendRate = await checkSimpleRateLimit(
       `otp-send:${clientIpHash(req)}:${email}`,
       3,
       60 * 60 * 1000
@@ -56,7 +56,7 @@ export async function POST(req: Request) {
 
     // 3. Rate limit check by HMAC-hashed email
     const emailHash = hashEmailForRegistry(email);
-    const rate = checkOtpRateLimit(emailHash);
+    const rate = await checkOtpRateLimit(emailHash);
     if (!rate.allowed) {
       return NextResponse.json(
         { ok: false, error: 'Too many failed attempts. Verification is locked for 15 minutes.' },
@@ -74,9 +74,10 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (existingHash?.blocked) {
+      // Do not reveal whether an account exists for this address.
       return NextResponse.json(
-        { ok: false, error: 'This account has been permanently blocked.' },
-        { status: 403 }
+        { ok: false, error: 'Unable to send a verification code.' },
+        { status: 400 }
       );
     }
 

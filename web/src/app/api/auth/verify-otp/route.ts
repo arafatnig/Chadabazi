@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     }
 
     const emailHash = hashEmailForRegistry(email);
-    const rate = checkOtpRateLimit(emailHash);
+    const rate = await checkOtpRateLimit(emailHash);
     if (!rate.allowed) {
       return NextResponse.json(
         { ok: false, error: 'Too many failed attempts. Verification is locked for 15 minutes.' },
@@ -73,7 +73,7 @@ export async function POST(req: Request) {
     }
 
     if (verifyError || !verifyData?.user) {
-      const failure = recordOtpFailure(emailHash);
+      const failure = await recordOtpFailure(emailHash);
       return NextResponse.json(
         {
           ok: false,
@@ -85,13 +85,13 @@ export async function POST(req: Request) {
       );
     }
 
-    clearOtpFailures(emailHash);
+    await clearOtpFailures(emailHash);
     const authUserId = verifyData.user.id;
 
     // 2. Ensure anonymous profile exists (no raw email stored in profiles!)
     const { data: existingProfile } = await supabaseAdmin
       .from('profiles')
-      .select('user_id, username, pseudonym_id, role, status, strike_count, created_at')
+      .select('user_id, username, pseudonym_id, role, status, strike_count, created_at, session_version')
       .eq('user_id', authUserId)
       .maybeSingle();
 
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
           status: 'active',
           strike_count: 0,
         })
-        .select('user_id, username, pseudonym_id, role, status, strike_count, created_at')
+        .select('user_id, username, pseudonym_id, role, status, strike_count, created_at, session_version')
         .single();
 
       if (profileErr || !insertedProfile) {
@@ -126,8 +126,8 @@ export async function POST(req: Request) {
 
     if (profile.status === 'blocked') {
       return NextResponse.json(
-        { ok: false, error: 'This account has been permanently blocked.' },
-        { status: 403 }
+        { ok: false, error: 'Verification failed.' },
+        { status: 401 }
       );
     }
 
@@ -149,6 +149,7 @@ export async function POST(req: Request) {
       const token = signSessionToken({
         userId: profile.user_id,
         accessToken: verifyData.session?.access_token,
+        version: profile.session_version,
       });
       res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
     } else {

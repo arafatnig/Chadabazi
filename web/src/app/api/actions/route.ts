@@ -19,7 +19,7 @@ function dbError(context: string, error: unknown) {
 
 // The API uses the service-role client, so RLS is bypassed: mirror the read
 // scoping from /api/data before allowing a message on a report.
-async function canMessageReport(admin: AdminClient, actor: Actor, reportId: string): Promise<boolean> {
+async function canAccessReport(admin: AdminClient, actor: Actor, reportId: string): Promise<boolean> {
   const { data: report } = await admin
     .from('reports')
     .select('report_id, victim_id, status, fast_track, evidence_reviews ( reviewer_id )')
@@ -55,7 +55,7 @@ async function canMessageReport(admin: AdminClient, actor: Actor, reportId: stri
 
 export async function POST(req: Request) {
   try {
-    const session = getCurrentSession();
+    const session = await getCurrentSession();
     if (!session) {
       return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
     }
@@ -104,7 +104,7 @@ export async function POST(req: Request) {
         const msgBody = String(body.body || '').trim();
         if (!msgBody) return NextResponse.json({ ok: false, error: 'Empty message.' }, { status: 400 });
 
-        if (!(await canMessageReport(supabaseAdmin, actor, reportId))) {
+        if (!(await canAccessReport(supabaseAdmin, actor, reportId))) {
           return NextResponse.json({ ok: false, error: 'Cannot message this report.' }, { status: 403 });
         }
 
@@ -163,6 +163,9 @@ export async function POST(req: Request) {
           return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
         }
         const reportId = String(body.reportId || '');
+        if (!(await canAccessReport(supabaseAdmin, actor, reportId))) {
+          return NextResponse.json({ ok: false, error: 'Cannot access this report.' }, { status: 403 });
+        }
         const level = body.level as UrgencyLevel;
         const score = Number(body.score || 50);
         const note = String(body.note || '').trim() || null;
@@ -198,6 +201,9 @@ export async function POST(req: Request) {
           return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
         }
         const reportId = String(body.reportId || '');
+        if (!(await canAccessReport(supabaseAdmin, actor, reportId))) {
+          return NextResponse.json({ ok: false, error: 'Cannot access this report.' }, { status: 403 });
+        }
         const stage = String(body.stage || '').trim();
         const expectedDays = Number(body.expectedDays ?? 0);
         const nextStatus = String(body.nextStatus || '');

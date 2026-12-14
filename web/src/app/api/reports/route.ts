@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
 import { isValidIncidentDate } from '../../../lib/incidentDate';
+import { hasMatchingSignature } from '../../../lib/fileSignature';
 
 const ALLOWED_TYPES = new Set(['shop', 'transport', 'construction', 'street', 'other']);
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -25,7 +26,7 @@ function safeDbError(raw: string): string {
 
 export async function POST(req: Request) {
   try {
-    const session = getCurrentSession();
+    const session = await getCurrentSession();
     if (!session) {
       return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
     }
@@ -90,6 +91,16 @@ export async function POST(req: Request) {
         { ok: false, error: `Attach at most ${MAX_FILES} files of up to 25 MB each.` },
         { status: 400 }
       );
+    }
+
+    for (const file of files) {
+      const header = Buffer.from(await file.slice(0, 16).arrayBuffer());
+      if (!hasMatchingSignature(header, file.type)) {
+        return NextResponse.json(
+          { ok: false, error: 'An attached file does not match its declared type.' },
+          { status: 400 }
+        );
+      }
     }
 
     // 1. Insert report (DB triggers enforce 3/24h rate limit, generate case_code, and assign 2 random reviewers)

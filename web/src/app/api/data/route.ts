@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const session = getCurrentSession();
+    const session = await getCurrentSession();
     if (!session) {
       return NextResponse.json({
         ok: true,

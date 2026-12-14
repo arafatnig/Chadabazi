@@ -20,7 +20,7 @@ export async function GET(
   context: { params: { evidenceId: string } }
 ) {
   try {
-    const session = getCurrentSession();
+    const session = await getCurrentSession();
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }

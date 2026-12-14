@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     // Only a first-time victim may complete credential setup.
     const { data: profile, error: profErr } = await supabaseAdmin
       .from('profiles')
-      .select('user_id, role, status, username')
+      .select('user_id, role, status, username, session_version')
       .eq('user_id', userId)
       .maybeSingle();
 
@@ -102,7 +102,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const token = signSessionToken({ userId });
+    const token = signSessionToken({ userId, version: profile.session_version });
     const res = NextResponse.json({ ok: true, username: rawUsername });
     res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
     res.cookies.delete(SETUP_COOKIE_NAME);
