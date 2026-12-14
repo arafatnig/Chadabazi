@@ -119,6 +119,7 @@
     },
     "amountLabel": "Amount Demanded (BDT)",
     "dateLabel": "Incident Date",
+    "dateError": "Incident date must be a valid date and cannot be in the future.",
     "descriptionLabel": "Incident Details",
     "descriptionPlaceholder": "Describe what happened, who demanded money, and any threats made...",
     "accusedLabel": "Accused Party Description (Optional)",

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
+import { isValidIncidentDate } from '../../../lib/incidentDate';
 
 export async function POST(req: Request) {
   try {
@@ -35,6 +36,14 @@ export async function POST(req: Request) {
     if (!locationId || !incidentDate || !description) {
       return NextResponse.json(
         { ok: false, error: 'Location, incident date, and description are required.' },
+        { status: 400 }
+      );
+    }
+
+    // The browser's max attribute is only cosmetic: API callers can send any value.
+    if (!isValidIncidentDate(incidentDate)) {
+      return NextResponse.json(
+        { ok: false, error: 'Incident date must be a valid date and cannot be in the future.' },
         { status: 400 }
       );
     }

@@ -6,6 +6,7 @@ import { getHomePathForRole, useApp, type ReportRecord } from '../../../lib/appS
 import AppHeader from '../../../components/AppHeader';
 import LocationSelector from '../../../components/LocationSelector';
 import { ChevronLeftIcon } from '../../../components/Icons';
+import { isValidIncidentDate, todayInDhaka } from '../../../lib/incidentDate';
 
 const DRAFT_KEY = 'chadabazi_report_offline_draft_v3';
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -17,7 +18,7 @@ export default function SubmitReportPage() {
   const [locationId, setLocationId] = useState<number | null>(null);
   const [chadabaziType, setChadabaziType] = useState<ReportRecord['chadabazi_type']>('shop');
   const [amountDemanded, setAmountDemanded] = useState('');
-  const [incidentDate, setIncidentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [incidentDate, setIncidentDate] = useState(todayInDhaka);
   const [description, setDescription] = useState('');
   const [accusedDescription, setAccusedDescription] = useState('');
   const [fastTrack, setFastTrack] = useState(false);
@@ -41,7 +42,9 @@ export default function SubmitReportPage() {
         const parsed = JSON.parse(saved);
         if (parsed.chadabaziType) setChadabaziType(parsed.chadabaziType);
         if (parsed.amountDemanded) setAmountDemanded(parsed.amountDemanded);
-        if (parsed.incidentDate) setIncidentDate(parsed.incidentDate);
+        if (parsed.incidentDate && isValidIncidentDate(String(parsed.incidentDate))) {
+          setIncidentDate(String(parsed.incidentDate));
+        }
         if (parsed.description) setDescription(parsed.description);
         if (parsed.accusedDescription) setAccusedDescription(parsed.accusedDescription);
         setFastTrack(Boolean(parsed.fastTrack));
@@ -87,6 +90,11 @@ export default function SubmitReportPage() {
 
     if (!locationId) {
       setFeedback({ type: 'err', text: t.reportForm.locationError });
+      return;
+    }
+
+    if (!isValidIncidentDate(incidentDate)) {
+      setFeedback({ type: 'err', text: t.reportForm.dateError });
       return;
     }
 
@@ -208,6 +216,7 @@ export default function SubmitReportPage() {
                 <input
                   type="date"
                   required
+                  max={todayInDhaka()}
                   value={incidentDate}
                   onChange={(e) => setIncidentDate(e.target.value)}
                   className="mt-1.5 w-full rounded-xl border border-[#D2D2D7] bg-white px-3 py-2.5 text-sm text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
