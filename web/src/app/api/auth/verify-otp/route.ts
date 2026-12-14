@@ -12,8 +12,11 @@ import {
 import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
 import {
   SESSION_COOKIE_NAME,
+  SETUP_COOKIE_NAME,
   sessionCookieOptions,
+  setupCookieOptions,
   signSessionToken,
+  signSetupToken,
 } from '../../../../lib/server/session';
 
 export async function POST(req: Request) {
@@ -148,6 +151,9 @@ export async function POST(req: Request) {
         accessToken: verifyData.session?.access_token,
       });
       res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
+    } else {
+      // First-time setup: only this short-lived cookie may authorize credential setup.
+      res.cookies.set(SETUP_COOKIE_NAME, signSetupToken(profile.user_id), setupCookieOptions());
     }
 
     return res;

@@ -4,6 +4,25 @@ import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
 import { isValidIncidentDate } from '../../../lib/incidentDate';
 
+const ALLOWED_TYPES = new Set(['shop', 'transport', 'construction', 'street', 'other']);
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_FILES = 5;
+
+function safeDbError(raw: string): string {
+  // Log the real DB error for debugging, but only return known safe messages.
+  console.error('[REPORT_INSERT_ERROR]', raw);
+  if (raw.includes('Rate limit exceeded')) {
+    return 'Rate limit exceeded: maximum 3 reports allowed per 24 hours.';
+  }
+  if (raw.includes('Account is restricted')) {
+    return 'Account is restricted from submitting reports.';
+  }
+  if (raw.includes('Account is suspended')) {
+    return 'Account is suspended.';
+  }
+  return 'Failed to submit report. Please try again.';
+}
+
 export async function POST(req: Request) {
   try {
     const session = getCurrentSession();
@@ -19,7 +38,12 @@ export async function POST(req: Request) {
       .eq('user_id', session.userId)
       .maybeSingle();
 
-    if (!profile || profile.role !== 'victim') {
+    if (
+      !profile ||
+      profile.role !== 'victim' ||
+      profile.status === 'blocked' ||
+      profile.status === 'pending_block_review'
+    ) {
       return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
     }
 
@@ -48,6 +72,26 @@ export async function POST(req: Request) {
       );
     }
 
+    if (
+      !Number.isSafeInteger(locationId) ||
+      locationId <= 0 ||
+      !ALLOWED_TYPES.has(chadabaziType) ||
+      !Number.isFinite(amountDemanded) ||
+      amountDemanded < 0 ||
+      amountDemanded > 9999999999.99 ||
+      description.length > 10000 ||
+      (accusedDescription?.length ?? 0) > 2000
+    ) {
+      return NextResponse.json({ ok: false, error: 'Invalid report details.' }, { status: 400 });
+    }
+
+    if (files.length > MAX_FILES || files.some((f) => f.size > MAX_FILE_BYTES)) {
+      return NextResponse.json(
+        { ok: false, error: `Attach at most ${MAX_FILES} files of up to 25 MB each.` },
+        { status: 400 }
+      );
+    }
+
     // 1. Insert report (DB triggers enforce 3/24h rate limit, generate case_code, and assign 2 random reviewers)
     const { data: insertedReport, error: insertErr } = await supabaseAdmin
       .from('reports')
@@ -65,8 +109,10 @@ export async function POST(req: Request) {
       .single();
 
     if (insertErr || !insertedReport) {
-      const msg = insertErr?.message || 'Failed to submit report.';
-      return NextResponse.json({ ok: false, error: msg }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: safeDbError(insertErr?.message || 'Unknown insert error') },
+        { status: 400 }
+      );
     }
 
     const reportId = insertedReport.report_id;

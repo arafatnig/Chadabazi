@@ -40,9 +40,14 @@ async function attachAuthUser(req, res, next) {
     return next(); // Let the route handler return 401
   }
   const token = authHeader.slice(7);
-  const { data: userData } = await supabase.auth.getUser(token);
-  if (userData?.user) {
-    req.authenticatedUserId = userData.user.id;
+  try {
+    const { data: userData } = await supabase.auth.getUser(token);
+    if (userData?.user) {
+      req.authenticatedUserId = userData.user.id;
+    }
+  } catch (err) {
+    console.error('[AUTH_MIDDLEWARE_ERROR]', err.message);
+    return next(err);
   }
   next();
 }
@@ -79,7 +84,7 @@ const upload = multer({
   limits: { fileSize: MAX_FILE_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!MIME_TO_TYPE[file.mimetype]) {
-      return cb(new Error(`Unsupported file type: ${file.mimetype}`));
+      return cb(new Error('Unsupported file type.'));
     }
     cb(null, true);
   },
@@ -107,7 +112,8 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     if (!userId) {
       // Token was present but invalid — verify properly to get the error
       const { error: authError } = await supabase.auth.getUser(token);
-      return res.status(401).json({ error: authError?.message || 'Invalid or expired session.' });
+      if (authError) console.error('[PROCESSING_AUTH_ERROR]', authError.message);
+      return res.status(401).json({ error: 'Invalid or expired session.' });
     }
 
     const { data: report, error: reportError } = await supabase
@@ -148,7 +154,8 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
       });
 
     if (uploadError) {
-      throw new Error(`Storage upload failed: ${uploadError.message}`);
+      console.error('[PROCESSING_UPLOAD_ERROR]', uploadError.message);
+      throw new Error('Evidence storage failed.');
     }
 
     const { data: evidenceRow, error: insertError } = await supabase
@@ -164,7 +171,8 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
       .single();
 
     if (insertError) {
-      throw new Error(`Database insert failed: ${insertError.message}`);
+      console.error('[PROCESSING_DB_ERROR]', insertError.message);
+      throw new Error('Evidence record could not be saved.');
     }
 
     return res.status(201).json({
@@ -173,14 +181,17 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     });
   } catch (err) {
     console.error('[PROCESSING_ERROR]', err.message);
-    return res.status(500).json({ error: err.message || 'Evidence processing failed.' });
+    return res.status(500).json({ error: 'Evidence processing failed. Please try again.' });
   }
 });
 
 // Convert Multer / Express errors into clean JSON responses
 app.use((err, _req, res, _next) => {
   const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-  res.status(status).json({ error: err.message || 'Upload validation failed.' });
+  console.error('[UPLOAD_VALIDATION_ERROR]', err.message);
+  res.status(status).json({
+    error: status === 413 ? 'File exceeds the 25 MB limit.' : 'Upload validation failed.',
+  });
 });
 
 app.listen(PORT, () => {

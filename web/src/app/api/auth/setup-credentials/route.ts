@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
 import {
   SESSION_COOKIE_NAME,
+  SETUP_COOKIE_NAME,
   sessionCookieOptions,
   signSessionToken,
+  verifySetupToken,
 } from '../../../../lib/server/session';
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
@@ -19,6 +22,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Missing user session.' }, { status: 400 });
     }
 
+    // The userId comes from the client; only a short-lived token issued by
+    // /api/auth/verify-otp may authorize setting credentials for that user.
+    const setup = verifySetupToken(cookies().get(SETUP_COOKIE_NAME)?.value);
+    if (!setup || setup.userId !== userId) {
+      return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
+    }
+
     if (!USERNAME_REGEX.test(rawUsername)) {
       return NextResponse.json(
         {
@@ -29,27 +39,27 @@ export async function POST(req: Request) {
       );
     }
 
-    if (password.length < 6) {
+    if (password.length < 8) {
       return NextResponse.json(
-        { ok: false, error: 'Password must be at least 6 characters.' },
+        { ok: false, error: 'Password must be at least 8 characters.' },
         { status: 400 }
       );
     }
 
     const { supabaseAdmin } = getSupabaseServerClients();
 
-    // Ensure profile exists and is a victim
+    // Only a first-time victim may complete credential setup.
     const { data: profile, error: profErr } = await supabaseAdmin
       .from('profiles')
-      .select('user_id, role, status')
+      .select('user_id, role, status, username')
       .eq('user_id', userId)
       .maybeSingle();
 
     if (profErr || !profile) {
       return NextResponse.json({ ok: false, error: 'Profile not found.' }, { status: 404 });
     }
-    if (profile.status === 'blocked') {
-      return NextResponse.json({ ok: false, error: 'Account is blocked.' }, { status: 403 });
+    if (profile.role !== 'victim' || profile.username || profile.status === 'blocked') {
+      return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
     }
 
     // Check username availability
@@ -85,8 +95,9 @@ export async function POST(req: Request) {
     });
 
     if (authUpdateErr) {
+      console.error('[SETUP_CREDENTIALS_AUTH_ERROR]', authUpdateErr.message);
       return NextResponse.json(
-        { ok: false, error: authUpdateErr.message || 'Could not set password.' },
+        { ok: false, error: 'Could not set password. Please try again.' },
         { status: 400 }
       );
     }
@@ -94,6 +105,7 @@ export async function POST(req: Request) {
     const token = signSessionToken({ userId });
     const res = NextResponse.json({ ok: true, username: rawUsername });
     res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
+    res.cookies.delete(SETUP_COOKIE_NAME);
     return res;
   } catch (err) {
     console.error('[SETUP_CREDENTIALS_ERROR]', err);

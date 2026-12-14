@@ -184,6 +184,7 @@
     "accusedInfo": "অভিযুক্তের বিবরণ",
     "attachedEvidence": "সংযুক্ত সুরক্ষিত প্রমাণ",
     "inspectFile": "পরীক্ষা করুন",
+    "documentDownloadNotice": "নিরাপত্তার জন্য নথি প্রিভিউ না করে ডাউনলোড করা হয়।",
     "shaHash": "SHA-256 হ্যাশ",
     "showHash": "SHA-256 দেখুন",
     "hideHash": "SHA-256 লুকান",

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
   checkOtpRateLimit,
+  checkSimpleRateLimit,
+  clientIpHash,
   hashEmailForRegistry,
   isDisposableEmail,
   isValidEmailFormat,
@@ -19,6 +21,19 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { ok: false, error: 'Please enter a valid email address.' },
         { status: 400 }
+      );
+    }
+
+    // Limit OTP emails (email-bombing) before doing any DNS work.
+    const sendRate = checkSimpleRateLimit(
+      `otp-send:${clientIpHash(req)}:${email}`,
+      3,
+      60 * 60 * 1000
+    );
+    if (!sendRate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Too many verification emails requested. Please try again later.' },
+        { status: 429 }
       );
     }
 
@@ -74,8 +89,9 @@ export async function POST(req: Request) {
     });
 
     if (otpError) {
+      console.error('[REQUEST_OTP_SEND_ERROR]', otpError.message);
       return NextResponse.json(
-        { ok: false, error: otpError.message || 'Failed to send verification email.' },
+        { ok: false, error: 'Failed to send verification email. Please try again.' },
         { status: 400 }
       );
     }

@@ -96,11 +96,14 @@ export async function GET(
     const contentType = EXT_MIME[ext] || 'application/octet-stream';
     const arrayBuffer = await fileBlob.arrayBuffer();
 
+    // Documents (PDFs) are not byte-validated here, so force a download.
+    // Photos/audio/video still preview inline with nosniff enforced below.
+    const disposition = ev.file_type === 'document' ? 'attachment' : 'inline';
     return new NextResponse(arrayBuffer, {
       status: 200,
       headers: {
         'Content-Type': contentType,
-        'Content-Disposition': 'inline',
+        'Content-Disposition': disposition,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
       },

@@ -122,6 +122,11 @@ export async function GET() {
         'Under investigation',
         'Closed',
       ]);
+    } else if (me.role === 'evidence_reviewer' || me.role === 'system_admin') {
+      // evidence_reviewer is filtered by assignment below; system_admin has oversight.
+    } else {
+      // Fail closed: an unknown role must never receive unfiltered reports.
+      return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 403 });
     }
 
     const { data: rawReports, error: repErr } = await reportsQuery;

@@ -270,3 +270,44 @@ export function recordOtpFailure(emailHash: string): {
 export function clearOtpFailures(emailHash: string): void {
   otpAttemptStore.delete(emailHash);
 }
+
+// ─── Generic in-process rate limiting ─────────────────────────────────────────
+// Used for login guesses and OTP sends. This is per-process only; on
+// serverless/multi-instance hosting it should be replaced with a shared store.
+interface SimpleRateRecord {
+  count: number;
+  resetAt: number;
+}
+const simpleRateStore = new Map<string, SimpleRateRecord>();
+
+export function clientIpHash(req: Request): string {
+  const raw =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip') ||
+    'unknown';
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+export function checkSimpleRateLimit(
+  key: string,
+  maxAttempts: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  if (simpleRateStore.size > 1000) {
+    simpleRateStore.forEach((record, key) => {
+      if (now >= record.resetAt) simpleRateStore.delete(key);
+    });
+  }
+
+  const record = simpleRateStore.get(key);
+  if (!record || now >= record.resetAt) {
+    simpleRateStore.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+  if (record.count >= maxAttempts) {
+    return { allowed: false, retryAfterSeconds: Math.ceil((record.resetAt - now) / 1000) };
+  }
+  record.count += 1;
+  return { allowed: true, retryAfterSeconds: 0 };
+}

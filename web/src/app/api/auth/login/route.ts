@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { checkSimpleRateLimit, clientIpHash } from '../../../../lib/server/authSecurity';
 import { getSupabaseServerClients } from '../../../../lib/server/supabaseAdmin';
 import {
   SESSION_COOKIE_NAME,
@@ -16,6 +17,19 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { ok: false, error: 'Username and password are required.' },
         { status: 400 }
+      );
+    }
+
+    // Bound online password guessing (per client IP + username).
+    const rate = checkSimpleRateLimit(
+      `login:${clientIpHash(req)}:${username}`,
+      10,
+      15 * 60 * 1000
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Too many sign-in attempts. Please try again later.' },
+        { status: 429 }
       );
     }
 

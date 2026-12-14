@@ -3,6 +3,56 @@ import { calculateUrgencyDueAt, type UrgencyLevel } from '../../../lib/caseLifec
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
 
+type AdminClient = ReturnType<typeof getSupabaseServerClients>['supabaseAdmin'];
+type Actor = { user_id: string; role: string };
+
+const STAFF_ROLES = new Set(['evidence_reviewer', 'urgency_reviewer', 'case_officer', 'system_admin']);
+const URGENCY_LEVELS = new Set<UrgencyLevel>(['Critical', 'High', 'Medium', 'Low']);
+
+function dbError(context: string, error: unknown) {
+  console.error(`[${context}]`, error);
+  return NextResponse.json(
+    { ok: false, error: 'The action could not be completed. Please try again.' },
+    { status: 400 }
+  );
+}
+
+// The API uses the service-role client, so RLS is bypassed: mirror the read
+// scoping from /api/data before allowing a message on a report.
+async function canMessageReport(admin: AdminClient, actor: Actor, reportId: string): Promise<boolean> {
+  const { data: report } = await admin
+    .from('reports')
+    .select('report_id, victim_id, status, fast_track, evidence_reviews ( reviewer_id )')
+    .eq('report_id', reportId)
+    .maybeSingle();
+  if (!report) return false;
+
+  switch (actor.role) {
+    case 'victim':
+      return report.victim_id === actor.user_id;
+    case 'case_officer':
+      return ['Valid', 'Forwarded to police', 'Under investigation', 'Closed'].includes(
+        report.status
+      );
+    case 'urgency_reviewer':
+      return report.status === 'Valid' || report.fast_track === true;
+    case 'evidence_reviewer': {
+      const reviews = Array.isArray(report.evidence_reviews)
+        ? report.evidence_reviews
+        : report.evidence_reviews
+        ? [report.evidence_reviews]
+        : [];
+      return reviews.some(
+        (review: { reviewer_id: string }) => review.reviewer_id === actor.user_id
+      );
+    }
+    case 'system_admin':
+      return true;
+    default:
+      return false;
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const session = getCurrentSession();
@@ -45,7 +95,7 @@ export async function POST(req: Request) {
         const { error } = await supabaseAdmin
           .from('appeals')
           .insert({ report_id: reportId, reason, status: 'pending' });
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
         return NextResponse.json({ ok: true });
       }
 
@@ -54,12 +104,16 @@ export async function POST(req: Request) {
         const msgBody = String(body.body || '').trim();
         if (!msgBody) return NextResponse.json({ ok: false, error: 'Empty message.' }, { status: 400 });
 
+        if (!(await canMessageReport(supabaseAdmin, actor, reportId))) {
+          return NextResponse.json({ ok: false, error: 'Cannot message this report.' }, { status: 403 });
+        }
+
         const { error } = await supabaseAdmin.from('messages').insert({
           report_id: reportId,
           sender_id: actor.user_id,
           body: msgBody,
         });
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         if (actor.role === 'case_officer') {
           await supabaseAdmin.from('audit_logs').insert({
@@ -93,7 +147,7 @@ export async function POST(req: Request) {
           .eq('reviewer_id', actor.user_id)
           .eq('decision', 'pending');
 
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
@@ -112,6 +166,9 @@ export async function POST(req: Request) {
         const level = body.level as UrgencyLevel;
         const score = Number(body.score || 50);
         const note = String(body.note || '').trim() || null;
+        if (!URGENCY_LEVELS.has(level) || !Number.isFinite(score) || score < 0 || score > 100) {
+          return NextResponse.json({ ok: false, error: 'Invalid urgency assessment.' }, { status: 400 });
+        }
         const dueAt = calculateUrgencyDueAt(level);
 
         const { error } = await supabaseAdmin.from('urgency_assessments').upsert(
@@ -125,7 +182,7 @@ export async function POST(req: Request) {
           },
           { onConflict: 'report_id' }
         );
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
@@ -151,9 +208,7 @@ export async function POST(req: Request) {
           .update({ status: nextStatus })
           .eq('report_id', reportId);
 
-        if (statusErr) {
-          return NextResponse.json({ ok: false, error: statusErr.message }, { status: 400 });
-        }
+        if (statusErr) return dbError('POLICE_STATUS_ERROR', statusErr);
 
         const { error: updErr } = await supabaseAdmin.from('case_updates').insert({
           report_id: reportId,
@@ -162,7 +217,7 @@ export async function POST(req: Request) {
           expected_days: expectedDays,
           details,
         });
-        if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 400 });
+        if (updErr) return dbError('POLICE_UPDATE_ERROR', updErr);
 
         const action =
           nextStatus === 'Forwarded to police'
@@ -191,7 +246,7 @@ export async function POST(req: Request) {
           .from('appeals')
           .update({ status: decision })
           .eq('report_id', reportId);
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
@@ -211,7 +266,7 @@ export async function POST(req: Request) {
           .from('profiles')
           .update({ status: 'blocked' })
           .eq('user_id', targetUserId);
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin
           .from('identity_hashes')
@@ -235,9 +290,12 @@ export async function POST(req: Request) {
         const password = String(body.password || '').trim();
         const role = String(body.role || 'evidence_reviewer');
 
-        if (!cleanUser || password.length < 6) {
+        if (!STAFF_ROLES.has(role)) {
+          return NextResponse.json({ ok: false, error: 'Invalid staff role.' }, { status: 400 });
+        }
+        if (!cleanUser || password.length < 8) {
           return NextResponse.json(
-            { ok: false, error: 'Username and password (min 6 chars) are required.' },
+            { ok: false, error: 'Username and password (min 8 chars) are required.' },
             { status: 400 }
           );
         }
@@ -269,10 +327,7 @@ export async function POST(req: Request) {
           email_confirm: true,
         });
         if (authErr || !createdAuth?.user) {
-          return NextResponse.json(
-            { ok: false, error: authErr?.message || 'Failed to create staff auth user.' },
-            { status: 400 }
-          );
+          return dbError('CREATE_STAFF_AUTH_ERROR', authErr ?? 'No auth user returned');
         }
 
         const { error: profErr } = await supabaseAdmin.from('profiles').insert({
@@ -283,7 +338,7 @@ export async function POST(req: Request) {
           status: 'active',
           strike_count: 0,
         });
-        if (profErr) return NextResponse.json({ ok: false, error: profErr.message }, { status: 400 });
+        if (profErr) return dbError('CREATE_STAFF_PROFILE_ERROR', profErr);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
@@ -300,11 +355,14 @@ export async function POST(req: Request) {
         }
         const targetUserId = String(body.targetUserId || '');
         const newRole = String(body.newRole || '');
+        if (!STAFF_ROLES.has(newRole)) {
+          return NextResponse.json({ ok: false, error: 'Invalid staff role.' }, { status: 400 });
+        }
         const { error } = await supabaseAdmin
           .from('profiles')
           .update({ role: newRole })
           .eq('user_id', targetUserId);
-        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+        if (error) return dbError('ACTION_DB_ERROR', error);
 
         await supabaseAdmin.from('audit_logs').insert({
           actor_id: actor.user_id,
