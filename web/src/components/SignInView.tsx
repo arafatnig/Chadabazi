@@ -5,15 +5,6 @@ import { useRouter } from 'next/navigation';
 import { getHomePathForRole, useApp } from '../lib/appStore';
 import AppHeader from './AppHeader';
 
-const DEMO_ACCOUNTS = [
-  { label: 'victim', username: 'victim', password: 'victim', roleKey: 'victim' },
-  { label: 'review1', username: 'review1', password: 'review1', roleKey: 'evidence_reviewer' },
-  { label: 'review2', username: 'review2', password: 'review2', roleKey: 'evidence_reviewer' },
-  { label: 'urgency', username: 'urgency', password: 'urgency', roleKey: 'urgency_reviewer' },
-  { label: 'officer', username: 'officer', password: 'officer', roleKey: 'case_officer' },
-  { label: 'admin', username: 'admin', password: 'admin123', roleKey: 'system_admin' },
-] as const;
-
 export default function SignInView() {
   const router = useRouter();
   const {
@@ -110,14 +101,6 @@ export default function SignInView() {
       return;
     }
     if (res.redirect) router.push(res.redirect);
-  };
-
-  const handleQuickFill = (u: string, p: string) => {
-    setTab('credentials');
-    setUsername(u);
-    setPassword(p);
-    setError(null);
-    setInfo(null);
   };
 
   return (
@@ -358,27 +341,6 @@ export default function SignInView() {
           )}
         </div>
 
-        {/* Fast Demo Account Selector */}
-        <div className="mt-6 rounded-2xl border border-[#E5E5EA] bg-white/70 p-4">
-          <p className="mb-3 text-center text-[11px] font-medium uppercase tracking-wider text-[#86868B]">
-            {t.auth.quickAccessHeading}
-          </p>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.username}
-                type="button"
-                onClick={() => handleQuickFill(acc.username, acc.password)}
-                className="rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-2 text-left transition-all hover:border-[#0071E3] hover:bg-[#F5F9FF]"
-              >
-                <p className="font-mono text-xs font-semibold text-[#1D1D1F]">{acc.label}</p>
-                <p className="mt-0.5 truncate text-[11px] text-[#86868B]">
-                  {(t.roles as Record<string, string>)[acc.roleKey]}
-                </p>
-              </button>
-            ))}
-          </div>
-        </div>
       </main>
     </div>
   );

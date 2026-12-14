@@ -127,7 +127,7 @@
     "fastTrackLabel": "Threat is happening right now (Request Fast-Track review)",
     "evidenceLabel": "Attach Evidence",
     "evidenceHint": "Photo, Audio, Video, or PDF (Max 25 MB per file)",
-    "metadataNotice": "EXIF, GPS, and device tags are stripped and each file is SHA-256 hashed automatically.",
+    "metadataNotice": "Photos are stripped of EXIF, GPS, and device tags; other files are stored unmodified. Every file is SHA-256 hashed.",
     "rateLimitNotice": "Limit: up to 3 reports per 24 hours.",
     "rateLimitError": "Submission limit reached: maximum 3 reports allowed per 24 hours.",
     "locationError": "Please select a complete incident location.",

@@ -24,9 +24,12 @@ export async function POST(req: Request) {
       );
     }
 
-    // Limit OTP emails (email-bombing) before doing any DNS work.
+    const emailHash = hashEmailForRegistry(email);
+
+    // Limit OTP emails (email-bombing) before doing any DNS work. The key uses
+    // the peppered hash so raw addresses are never stored.
     const sendRate = await checkSimpleRateLimit(
-      `otp-send:${clientIpHash(req)}:${email}`,
+      `otp-send:${clientIpHash(req)}:${emailHash}`,
       3,
       60 * 60 * 1000
     );
@@ -55,7 +58,6 @@ export async function POST(req: Request) {
     }
 
     // 3. Rate limit check by HMAC-hashed email
-    const emailHash = hashEmailForRegistry(email);
     const rate = await checkOtpRateLimit(emailHash);
     if (!rate.allowed) {
       return NextResponse.json(

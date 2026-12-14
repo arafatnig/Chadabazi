@@ -46,7 +46,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { supabaseAdmin } = getSupabaseServerClients();
+    const { supabaseAuth, supabaseAdmin } = getSupabaseServerClients();
 
     // Only a first-time victim may complete credential setup.
     const { data: profile, error: profErr } = await supabaseAdmin
@@ -102,7 +102,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const token = signSessionToken({ userId, version: profile.session_version });
+    // Mint a Supabase access token so this session can submit evidence through
+    // the processing service immediately, without a second sign-in.
+    let accessToken: string | undefined;
+    const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
+    const email = authUser?.user?.email;
+    if (email) {
+      const { data: signIn } = await supabaseAuth.auth.signInWithPassword({ email, password });
+      accessToken = signIn?.session?.access_token;
+    }
+
+    const token = signSessionToken({ userId, version: profile.session_version, accessToken });
     const res = NextResponse.json({ ok: true, username: rawUsername });
     res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
     res.cookies.delete(SETUP_COOKIE_NAME);

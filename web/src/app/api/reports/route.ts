@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { getCurrentSession } from '../../../lib/server/session';
 import { getSupabaseServerClients } from '../../../lib/server/supabaseAdmin';
@@ -103,6 +102,21 @@ export async function POST(req: Request) {
       }
     }
 
+    const processorUrl = process.env.NEXT_PUBLIC_PROCESSOR_URL;
+
+    // Evidence must be sanitised before it is stored. If the processor is not
+    // configured or the session has no access token, fail closed instead of
+    // storing the original bytes with their metadata intact.
+    if (files.length > 0 && (!processorUrl || !session.accessToken)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Evidence processing is unavailable. Please sign in again and retry.',
+        },
+        { status: 503 }
+      );
+    }
+
     // 1. Insert report (DB triggers enforce 3/24h rate limit, generate case_code, and assign 2 random reviewers)
     const { data: insertedReport, error: insertErr } = await supabaseAdmin
       .from('reports')
@@ -127,56 +141,37 @@ export async function POST(req: Request) {
     }
 
     const reportId = insertedReport.report_id;
-    const processorUrl = process.env.NEXT_PUBLIC_PROCESSOR_URL;
+    const processorBase = processorUrl as string;
+    const processorToken = session.accessToken as string;
 
-    // 2. Process & store evidence files
+    // 2. Process & store evidence files. Any failure discards the whole report
+    // so a submission never exists with unsanitised evidence.
     for (const file of files) {
-      let handledByProcessor = false;
-
-      if (processorUrl && session.accessToken) {
-        try {
-          const procForm = new FormData();
-          procForm.append('report_id', reportId);
-          procForm.append('file', file);
-          const procRes = await fetch(`${processorUrl}/api/evidence/process`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${session.accessToken}` },
-            body: procForm,
-          });
-          if (procRes.ok) handledByProcessor = true;
-        } catch {
-          // Processing service offline — fall back to direct hash + private storage upload below
-        }
-      }
-
-      if (!handledByProcessor) {
-        const arrayBuf = await file.arrayBuffer();
-        const buf = Buffer.from(arrayBuf);
-        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-        const fileType = file.type.startsWith('image/')
-          ? 'photo'
-          : file.type.startsWith('audio/')
-          ? 'audio'
-          : file.type.startsWith('video/')
-          ? 'video'
-          : 'document';
-        const ext = file.name.split('.').pop()?.toLowerCase() || 'bin';
-        const storagePath = `${reportId}/${crypto.randomUUID()}.${ext}`;
-
-        await supabaseAdmin.storage
-          .from('evidence-private')
-          .upload(storagePath, buf, {
-            contentType: file.type || 'application/octet-stream',
-            upsert: false,
-          });
-
-        await supabaseAdmin.from('evidence').insert({
-          report_id: reportId,
-          storage_path: storagePath,
-          file_type: fileType,
-          sha256,
-          verification_note: 'Original filename discarded; SHA-256 fingerprint verified.',
+      try {
+        const procForm = new FormData();
+        procForm.append('report_id', reportId);
+        procForm.append('file', file);
+        const procRes = await fetch(`${processorBase}/api/evidence/process`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${processorToken}` },
+          body: procForm,
         });
+        if (!procRes.ok) throw new Error(`Processor responded with ${procRes.status}.`);
+      } catch (err) {
+        console.error('[EVIDENCE_PROCESS_ERROR]', err);
+        const { data: stored } = await supabaseAdmin
+          .from('evidence')
+          .select('storage_path')
+          .eq('report_id', reportId);
+        const paths = (stored ?? []).map((row) => row.storage_path).filter(Boolean);
+        if (paths.length > 0) {
+          await supabaseAdmin.storage.from('evidence-private').remove(paths);
+        }
+        await supabaseAdmin.from('reports').delete().eq('report_id', reportId);
+        return NextResponse.json(
+          { ok: false, error: 'Evidence could not be processed. Please retry.' },
+          { status: 503 }
+        );
       }
     }
 

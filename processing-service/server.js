@@ -164,7 +164,7 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     const mapping = MIME_TO_TYPE[req.file.mimetype];
     let sanitizedBuffer = req.file.buffer;
     let outputContentType = req.file.mimetype;
-    let verificationNote = 'Original filename discarded; file hashed.';
+    let verificationNote = 'File stored unmodified; SHA-256 fingerprint recorded.';
 
     if (mapping.fileType === 'photo') {
       sanitizedBuffer = await sharp(req.file.buffer)
@@ -211,7 +211,7 @@ app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('
     }
 
     return res.status(201).json({
-      message: 'Evidence sanitized, hashed, and stored securely.',
+      message: 'Evidence stored with a SHA-256 fingerprint.',
       evidence: evidenceRow,
     });
   } catch (err) {
