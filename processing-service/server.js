@@ -140,11 +140,13 @@ app.get('/health', (_req, res) => {
 app.post('/api/evidence/process', attachAuthUser, uploadLimiter, upload.single('file'), async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
-    const reportId = req.body.report_id;
 
     if (!authHeader?.startsWith('Bearer ')) {
       return res.status(401).json({ error: 'Missing authentication token.' });
     }
+    // req.body is undefined when the request carried no multipart body at all,
+    // so read it defensively after the auth check.
+    const reportId = req.body?.report_id;
     if (!reportId || !req.file) {
       return res.status(400).json({ error: 'Both report_id and file are required.' });
     }
@@ -271,6 +273,12 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Evidence processing service running on port ${PORT}`);
-});
+// Only listen when run directly (`node server.js`). When the file is imported
+// as a serverless handler (e.g. Vercel), the exported app is invoked per request.
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Evidence processing service running on port ${PORT}`);
+  });
+}
+
+module.exports = app;

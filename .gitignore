@@ -19,3 +19,8 @@ web/.env.local
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Vercel CLI local project state
+.vercel/
+*/.vercel/
+
